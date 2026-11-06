@@ -206,3 +206,24 @@ cd examples/commands && go run . compact
 
 go run ./examples/manager
 ```
+
+## 运行期重建（可选）
+
+`build.Open[T]` 创建受管理的运行图。宿主通过 `Runtime.Use` 使用当前根对象，
+通过 `Runtime.Update` 更新完整配置，或通过 `Runtime.UpdateInstance` 更新指定实例。
+变化的插件及其消费者会重建，未受影响的依赖继续复用；准备成功后等待当前调用结束，
+再统一发布新图。插件无需实现替换协议或代理，现有配置格式不变。
+
+```go
+runtime, err := build.Open[App](ctx, graph, "app")
+if err != nil { return err }
+defer runtime.Close()
+
+err = runtime.Use(ctx, func(app App) error {
+    return app.Handle(ctx, request)
+})
+report, err := runtime.Update(ctx, newGraph)
+```
+
+现有 `Build` / `BuildInto` 保持一次性装配行为。运行期重建不保留受影响实例的对象身份，
+不迁移内存状态或后台任务。详见 [运行期重建](docs/runtime-update.md) 和 `examples/rebuild`。
