@@ -1,8 +1,12 @@
 package manager
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"github.com/lengzhao/pluginkit"
+	"github.com/lengzhao/pluginkit/build"
+	"io"
 	"net"
 	"net/http"
 	"testing"
@@ -172,5 +176,56 @@ func TestCloseUsesOwnerContext(t *testing.T) {
 				t.Fatal("cleanup not idempotent", again, h.shutdownCalls)
 			}
 		})
+	}
+}
+
+func TestManagerServiceKindCompatibility(t *testing.T) {
+	if _, ok := pluginkit.Lookup(ServiceKind); !ok {
+		t.Fatal("service kind removed")
+	}
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("duplicate registration accepted")
+			}
+		}()
+		pluginkit.Register(ServiceKind, newService)
+	}()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var addr string
+	graph := map[string]any{"manager": map[string]any{"use": ServiceKind, "config": map[string]any{"addr": "127.0.0.1:0", "initialYAML": []byte("main: {use: missing, config: {n: 9007199254740993}}"), "rootID": "main"}}}
+	err := build.WithRoot[*service](ctx, graph, "manager", func(scope context.Context, s *service) error {
+		addr = s.listener.Addr().String()
+		client := http.Client{Timeout: time.Second}
+		resp, err := client.Get("http://" + addr + "/api/bootstrap")
+		if err != nil {
+			return err
+		}
+		data, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			return err
+		}
+		if resp.StatusCode != 200 || !bytes.Contains(data, []byte("9007199254740993")) {
+			t.Fatal(resp.StatusCode, string(data))
+		}
+		cancel()
+		return s.Run(scope)
+	})
+	var op *build.OperationError
+	if !errors.As(err, &op) || !op.CancellationOnly() {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("tcp", addr)
+	if err != nil {
+		t.Fatal("port retained", err)
+	}
+	defer l.Close()
+	graph["manager"].(map[string]any)["config"] = map[string]any{"addr": addr}
+	err = build.WithRoot[*service](context.Background(), graph, "manager", func(context.Context, *service) error { t.Fatal("used failed listener"); return nil })
+	var detail *build.Error
+	if !errors.As(err, &detail) || detail.Stage != build.StagePrepare || detail.ID != "manager" || detail.Use != ServiceKind {
+		t.Fatal(err)
 	}
 }

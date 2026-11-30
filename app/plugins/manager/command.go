@@ -4,7 +4,6 @@ package manager
 import (
 	"context"
 	"errors"
-	"github.com/lengzhao/pluginkit"
 	"github.com/lengzhao/pluginkit/app/launch"
 	"github.com/lengzhao/pluginkit/app/plugins/internal/commandutil"
 	"github.com/lengzhao/pluginkit/build"
@@ -43,16 +42,15 @@ func (c *command) Execute(ctx context.Context, call launch.Invocation) error {
 		return err
 	}
 
-	cfg := map[string]any{"addr": c.addr}
+	cfg := serviceConfig{Addr: c.addr}
 	if selection.ConfigSet {
 		doc, err := commandutil.Load(ctx, c.source, selection.Path)
 		if err != nil {
 			return err
 		}
-		cfg["initialYAML"] = doc.Data
-		cfg["origin"] = doc.Origin
-		cfg["rootID"] = selection.RootID
+		cfg.InitialYAML = doc.Data
+		cfg.Origin = doc.Origin
+		cfg.RootID = selection.RootID
 	}
-	graph := map[string]any{"manager": map[string]any{"use": ServiceKind, "config": cfg}}
-	return build.WithRoot[pluginkit.Runnable](ctx, graph, "manager", func(scope context.Context, root pluginkit.Runnable) error { return root.Run(scope) })
+	return build.WithInstance(ctx, build.InstanceInfo{ID: "manager", Use: ServiceKind}, func() (*service, error) { return newService(cfg) }, func(scope context.Context, root *service) error { return root.Run(scope) })
 }
