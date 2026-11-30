@@ -293,7 +293,7 @@ func TestRunPanicCleanup(t *testing.T) {
 	}()
 	_ = Run(context.Background(), map[string]any{"main": f.def("root")}, Options{})
 }
-func TestOnlyCancellation(t *testing.T) {
+func TestRunCancellationOutcomes(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		err  error
@@ -306,8 +306,20 @@ func TestOnlyCancellation(t *testing.T) {
 		{"phase close", &phaseError{phase: "close", err: context.Canceled}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := onlyCancellation(tc.err); got != tc.want {
-				t.Fatalf("got %v want %v", got, tc.want)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			f := newFixture()
+			f.run = func(*testNode, context.Context) error {
+				if tc.err != nil {
+					cancel()
+				}
+				return tc.err
+			}
+			err := Run(ctx, map[string]any{"main": f.def("root")}, Options{})
+			op := outerOperation(err)
+			got := op != nil && op.CancellationOnly()
+			if got != tc.want {
+				t.Fatalf("got %v want %v: %v", got, tc.want, err)
 			}
 		})
 	}
@@ -331,16 +343,21 @@ func TestRunLateCancellation(t *testing.T) {
 			if !errors.Is(err, context.Canceled) {
 				t.Fatal("lost original failure", err)
 			}
-			if onlyCancellation(err) {
+			if op := outerOperation(err); op == nil || op.CancellationOnly() {
 				t.Fatal("late cancellation hid independent failure", err)
 			}
 		})
 	}
 }
-func TestOnlyCancellationTypedNil(t *testing.T) {
-	var err *build.Error
-	if onlyCancellation(err) {
-		t.Fatal("typed nil accepted as cancellation")
+func TestRunCancellationTypedNil(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f := newFixture()
+	f.run = func(*testNode, context.Context) error { cancel(); var err *build.Error; return err }
+	err := Run(ctx, map[string]any{"main": f.def("root")}, Options{})
+	op := outerOperation(err)
+	if op == nil || op.CancellationOnly() {
+		t.Fatal("typed nil accepted as cancellation", err)
 	}
 }
 
@@ -377,5 +394,103 @@ func TestRunIdentityComesFromBuiltGraph(t *testing.T) {
 	}
 	if !errors.Is(err, errBusiness) {
 		t.Fatal(err)
+	}
+}
+
+func TestRunExposesOuterOperation(t *testing.T) {
+	f := newFixture()
+	f.run = func(*testNode, context.Context) error { return errBusiness }
+	err := Run(context.Background(), map[string]any{"main": f.def("root")}, Options{})
+	var op *build.OperationError
+	if !errors.As(err, &op) || op == nil || outerOperation(err) != op {
+		t.Fatalf("missing own operation: %v", err)
+	}
+	var detail *build.Error
+	if !errors.As(op.PrimaryError(), &detail) || detail.Stage != build.StageUse || detail.ID != "main" || detail.Use != f.kind || !errors.Is(err, errBusiness) {
+		t.Fatal(err)
+	}
+	if !strings.Contains(err.Error(), "app run") {
+		t.Fatal("lost display phase", err)
+	}
+}
+func nestedOperation(cleanup bool) error {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f := newFixture()
+	if cleanup {
+		f.close = func(*testNode, context.Context) error { return errCleanup }
+	}
+	return build.WithRoot[*testNode](ctx, map[string]any{"inner": f.def("inner")}, "inner", func(c context.Context, _ *testNode) error { cancel(); return c.Err() })
+}
+func TestRunNestedOperationFailure(t *testing.T) {
+	for _, name := range []string{"mixed", "cleanup", "active parent", "pure parent", "display wrapper", "legacy close"} {
+		t.Run(name, func(t *testing.T) {
+			inner := nestedOperation(name == "cleanup")
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			f := newFixture()
+			f.run = func(*testNode, context.Context) error {
+				if name != "active parent" {
+					cancel()
+				}
+				switch name {
+				case "mixed":
+					return errors.Join(inner, errBusiness)
+				case "display wrapper":
+					return &phaseError{phase: "run", err: inner}
+				case "legacy close":
+					return &build.Error{Stage: build.StageClose, Err: context.Canceled}
+				}
+				return inner
+			}
+			err := Run(ctx, map[string]any{"main": f.def("root")}, Options{})
+			op := outerOperation(err)
+			want := name == "pure parent" || name == "display wrapper"
+			if op == nil || op.CancellationOnly() != want {
+				t.Fatalf("%s: %v", name, err)
+			}
+		})
+	}
+}
+func TestRunFilePreCanceledOperation(t *testing.T) {
+	for _, deadline := range []bool{false, true} {
+		t.Run(fmt.Sprint(deadline), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			var expected error = context.Canceled
+			if deadline {
+				cancel()
+				ctx, cancel = context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+				expected = context.DeadlineExceeded
+			} else {
+				cancel()
+			}
+			defer cancel()
+			err := RunFile(ctx, "missing-pre-canceled.yaml", Options{})
+			op := outerOperation(err)
+			if !errors.Is(err, expected) || errors.Is(err, os.ErrNotExist) || op == nil || op.CancellationOnly() == deadline {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestRunDisplayPreservesFailureStage(t *testing.T) {
+	for _, stage := range []string{"prepare", "construct", "decode"} {
+		t.Run(stage, func(t *testing.T) {
+			f := newFixture()
+			graph := map[string]any{"main": f.def("root")}
+			switch stage {
+			case "prepare":
+				f.prepare = func(*testNode, context.Context) error { return errors.New("refused") }
+			case "construct":
+				f.construct = func(nodeConfig) error { return errors.New("refused") }
+			case "decode":
+				graph["main"].(map[string]any)["config"] = map[string]any{"name": 42}
+			}
+			err := Run(context.Background(), graph, Options{})
+			if err == nil || !strings.Contains(err.Error(), "stage="+stage) {
+				t.Fatalf("lost %s stage: %v", stage, err)
+			}
+		})
 	}
 }

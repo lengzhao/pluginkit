@@ -133,6 +133,38 @@ err := app.RunFile(ctx, "config.yaml", app.Options{RootID: "main"})
 
 插件仍须编译时 import 注册。启动器不会自动调用依赖的 `Run`、推断业务贡献接口或执行 `Collect/WireSetter`，也不提供热更新。服务并发、CLI 分发和后置装配由入口插件或自定义宿主负责；需要自定义命令行时使用 `RunFile`，`Main` 不透传业务参数。示例见 `examples/main`。
 
+## 作用域生命周期与操作结果
+
+只需管理一次构建和调用时，可直接使用 `build.WithRoot`，无需创建可更新 Runtime：
+
+```go
+err := build.WithRoot[pluginkit.Runnable](ctx, graph, "main",
+    func(scope context.Context, root pluginkit.Runnable) error {
+        return root.Run(scope)
+    },
+)
+```
+
+`WithRoot[T]` 支持任意根接口或类型，回调不必是 Runnable。rootID 必填，不默认 main；nil context 按 build 约定使用 Background，nil 回调在构造前报错。它先完成全图预检查、构造/Prepare，再调用根；回调及其业务 goroutine 必须在返回前结束对资源的使用，根和依赖不得逃逸作用域。`app.Run` 使用此入口，仍拒绝 nil context 并默认选择 main。
+
+完整图准备后的退出先取消作用域 context 再逆序 Close；初始化失败沿用 Open 的回滚顺序，先回收新建实例，再释放派生 context。Close 始终使用独立的逐实例五秒 background context，属于协作期限；根回调 panic 会尝试清理后继续传播，构造/Prepare/Close panic 不新增 recover 承诺。
+
+所有 WithRoot 非 nil 错误都是 `*build.OperationError`，app 的展示包装也保留它的错误链：
+
+```go
+var op *build.OperationError
+if errors.As(err, &op) {
+    primary := op.PrimaryError()  // 可为 nil：只有清理失败
+    cleanup := op.CleanupErrors() // 列表副本，含 StageClose / ID / kind
+    _ = primary
+    _ = cleanup
+}
+```
+
+`CancellationOnly()` 只表示失败发生时的协作 Canceled，且无清理失败；超时、主动返回 Canceled、混合业务错误和任何 Close 错误都不会被当成正常信号取消。嵌入式调用仍返回取消错误，CLI 另确认收到本启动器的信号才正常退出。后来的信号不能改判此前失败。Unwrap 暴露主因和每项清理错误各一次，支持 errors.Is/As；Prepare 的 ContextError 和既有 Runtime/UpdateReport 保持兼容。
+
+WithRoot 没有比较快照、发布锁或更新句柄。需要长期运行图更新时继续使用 Open/Runtime；普通 Build/BuildInto 不自动 Prepare/Close。三条入口共用底层构造能力，受管理的静态调用和 Runtime 共用所有权与回收核心。
+
 ## 按类型收集与后置装配
 
 `Build` 返回的 `Result` 保存本次 root 可达且已成功构造的全部实例。运行期入口可以按接口筛选贡献者，再装配到收集器，例如 slash command provider：

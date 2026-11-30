@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -74,6 +75,7 @@ func TestMainHelper(t *testing.T) {
 		return
 	}
 	f := &fixture{}
+	var lateCancel context.CancelFunc
 	wait := func(ctx context.Context, sticky bool) error {
 		fmt.Println("ready")
 		<-ctx.Done()
@@ -84,6 +86,9 @@ func TestMainHelper(t *testing.T) {
 		return ctx.Err()
 	}
 	f.prepare = func(_ *testNode, ctx context.Context) error {
+		if mode == "late-prepare" {
+			return context.Canceled
+		}
 		if strings.HasPrefix(mode, "prepare") {
 			return wait(ctx, mode == "prepare-sticky")
 		}
@@ -95,10 +100,19 @@ func TestMainHelper(t *testing.T) {
 			return nil
 		case "error":
 			return errBusiness
-		case "self-cancel":
+		case "self-cancel", "late-run":
 			return context.Canceled
 		}
 		err := wait(ctx, mode == "run-sticky")
+		if strings.HasPrefix(mode, "nested-") {
+			innerCtx, innerCancel := context.WithCancel(context.Background())
+			innerCancel()
+			inner := build.WithRoot[any](innerCtx, nil, "inner", func(context.Context, any) error { return nil })
+			if mode == "nested-mixed" {
+				return errors.Join(inner, errBusiness)
+			}
+			return inner
+		}
 		if mode == "typed-nil" {
 			return (*build.Error)(nil)
 		}
@@ -115,6 +129,9 @@ func TestMainHelper(t *testing.T) {
 			panic("cleanup context canceled")
 		}
 		fmt.Println("closed")
+		if lateCancel != nil {
+			lateCancel()
+		}
 		switch mode {
 		case "close-error", "prepare-error":
 			return errCleanup
@@ -125,6 +142,17 @@ func TestMainHelper(t *testing.T) {
 	}
 	pluginkit.Register("test/main-fixture", func() (*testNode, error) { return &testNode{cfg: nodeConfig{Name: "root"}, f: f}, nil })
 	os.Args = append([]string{"fixture"}, strings.Split(os.Getenv("PLUGINKIT_MAIN_TEST_ARGS"), "\n")...)
+	if mode == "pre-canceled" {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		os.Exit(runCommand(ctx, "missing-pre-canceled.yaml", Options{}, func() bool { return true }, os.Stderr))
+	}
+	if mode == "late-run" || mode == "late-prepare" {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		lateCancel = cancel
+		os.Exit(runCommand(ctx, os.Args[2], Options{}, func() bool { return ctx.Err() != nil }, os.Stderr))
+	}
 	Main()
 }
 func helperConfig(t *testing.T) string {

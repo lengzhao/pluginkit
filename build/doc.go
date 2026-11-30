@@ -6,6 +6,8 @@
 // Collect 和 CollectInstances 可从 Result 中按类型筛选已构造实例。
 // WireContributions 和 WireSetter 可把贡献者实例后置装配到收集器，避免构建图循环依赖。
 // 有贡献者但找不到可装配的收集器时返回 ErrNoContributionsCollector。
+// WithRoot 管理一次构建、Prepare、作用域回调与逆序 Close，失败返回 OperationError。
+// 回调必须结束所有资源使用，不能让根或依赖逃逸；静态路径没有更新句柄和比较快照。
 // Build 保持一次性装配语义。需要更新时使用 Open 创建 Runtime，
 // 通过 Use 使用当前运行图，通过 Update / UpdateInstance 重建受影响对象和消费者，
 // 再统一发布新图；Close 按逆依赖顺序释放资源。不进行插件原位替换。

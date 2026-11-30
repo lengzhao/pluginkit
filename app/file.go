@@ -18,7 +18,7 @@ func RunFile(ctx context.Context, path string, opts Options) error {
 		return &phaseError{phase: "arguments", err: errors.New("nil context")}
 	}
 	if err := ctx.Err(); err != nil {
-		return &phaseError{phase: "open", err: err}
+		return Run(ctx, nil, opts)
 	}
 	graph, err := loadGraph(path)
 	if err != nil {
