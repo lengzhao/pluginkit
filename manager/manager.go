@@ -33,15 +33,19 @@ type Options struct {
 
 // New 返回包含 UI 与 /api/* 的 http.Handler。
 func New(opts Options) (http.Handler, error) {
+	return newHandler(opts, nil)
+}
+func newHandler(opts Options, initial *Document) (http.Handler, error) {
 	ui, err := fs.Sub(uiFS, "ui")
 	if err != nil {
 		return nil, err
 	}
 	srv := &server{
-		validateBuild: opts.ValidateBuild,
-		initialYAML:   opts.InitialYAML,
-		onChange:      opts.OnChange,
-		onBuild:       opts.OnBuild,
+		validateBuild:   opts.ValidateBuild,
+		initialYAML:     opts.InitialYAML,
+		initialDocument: initial,
+		onChange:        opts.OnChange,
+		onBuild:         opts.OnBuild,
 	}
 	mux := http.NewServeMux()
 	srv.registerRoutes(mux)

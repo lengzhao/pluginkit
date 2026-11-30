@@ -12,10 +12,11 @@ import (
 )
 
 type server struct {
-	validateBuild func(ctx context.Context, doc Document) error
-	initialYAML   string
-	onChange      func(ctx context.Context, evt DocumentEvent) error
-	onBuild       func(ctx context.Context, evt DocumentEvent) error
+	validateBuild   func(ctx context.Context, doc Document) error
+	initialYAML     string
+	initialDocument *Document
+	onChange        func(ctx context.Context, evt DocumentEvent) error
+	onBuild         func(ctx context.Context, evt DocumentEvent) error
 }
 
 type fieldInfo struct {
@@ -86,11 +87,17 @@ func (s *server) handleCatalog(w http.ResponseWriter, _ *http.Request) {
 
 func (s *server) handleBootstrap(w http.ResponseWriter, _ *http.Request) {
 	resp := bootstrapResponse{Kinds: s.listKinds()}
-	if s.initialYAML == "" {
+	if s.initialYAML == "" && s.initialDocument == nil {
 		writeJSON(w, http.StatusOK, resp)
 		return
 	}
-	doc, err := FromYAML([]byte(s.initialYAML))
+	var doc Document
+	var err error
+	if s.initialDocument != nil {
+		doc = *s.initialDocument
+	} else {
+		doc, err = FromYAML([]byte(s.initialYAML))
+	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
