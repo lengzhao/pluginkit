@@ -484,16 +484,9 @@ func prepareManagedPlan[T any](rootID string, defs map[string]config.PluginUse) 
 // closeRecords accepts construction order and closes in reverse. Every record is
 // owned by exactly one active/candidate graph here; reused records are excluded.
 func closeRecords(records []*managedRecord) ([]InstanceError, error) {
-	var cleanup []InstanceError
-	var errs []error
-	for i := len(records) - 1; i >= 0; i-- {
-		record := records[i]
-		if err := closeRuntimeValue(record.value); err != nil {
-			cleanup = append(cleanup, InstanceError{ID: record.id, Err: err})
-			errs = append(errs, assembleErr(record.id, record.use, record.id, StageClose, err))
-		}
-	}
-	return cleanup, errors.Join(errs...)
+	owner := &recordOwner{records: records}
+	failures := owner.close()
+	return cleanupInstances(failures), (operationOutcome{cleanup: failures}).legacyError()
 }
 func closeRuntimeValue(value any) error {
 	if isNil(value) {
