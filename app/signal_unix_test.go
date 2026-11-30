@@ -103,6 +103,9 @@ func TestMainSignalExit(t *testing.T) {
 				h.await(t, "canceled")
 				h.await(t, "closed")
 				h.wait(t, tc.want)
+				if tc.want == 0 && h.stderr.Len() != 0 {
+					t.Fatalf("graceful exit printed failure: %s", h.stderr.String())
+				}
 			})
 		}
 	}

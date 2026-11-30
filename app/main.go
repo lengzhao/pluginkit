@@ -2,9 +2,9 @@ package app
 
 import (
 	"context"
-	"errors"
-	"flag"
 	"fmt"
+	"github.com/lengzhao/pluginkit/app/launch"
+	"github.com/lengzhao/pluginkit/app/presets/standard"
 	"io"
 	"os"
 	"os/signal"
@@ -12,35 +12,42 @@ import (
 	"sync/atomic"
 )
 
-// Main runs the default application CLI and exits the process. It supports
-// --config (default config.yaml), --root (default main), and --help. Exit codes
-// are 0 for success or graceful signal cancellation, 2 for usage errors, and 1
-// for other failures. Custom hosts should use Run or RunFile instead.
-func Main() { os.Exit(runCLI(os.Args[1:], os.Stdout, os.Stderr)) }
+// Main runs the default or explicitly selected bootstrap graph and exits.
+// Only the host owns process streams, signals and final error reporting.
+func Main() {
+	os.Exit(runHost(launch.Invocation{Args: os.Args[1:], In: os.Stdin, Out: os.Stdout, Err: os.Stderr}))
+}
 
 func runCLI(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("app", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	path := fs.String("config", "config.yaml", "configuration file")
-	root := fs.String("root", "main", "root instance ID")
-	usage := func(w io.Writer) { fmt.Fprintln(w, "usage: app [--config path] [--root id]\n       app --help") }
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			usage(stdout)
-			return 0
-		}
-		fmt.Fprintln(stderr, err)
-		usage(stderr)
+	return runHost(launch.Invocation{Args: args, Out: stdout, Err: stderr})
+}
+func runHost(call launch.Invocation) int {
+	if call.Out == nil {
+		call.Out = io.Discard
+	}
+	if call.Err == nil {
+		call.Err = io.Discard
+	}
+	path, rest, help, err := parseBootstrapPrefix(call.Args)
+	if err != nil {
+		fmt.Fprintln(call.Err, err)
+		fmt.Fprintln(call.Err, basicUsage)
 		return 2
 	}
-	if *path == "" || *root == "" || fs.NArg() != 0 {
-		fmt.Fprintln(stderr, "config and root must be nonempty; positional arguments are not supported")
-		usage(stderr)
-		return 2
+	if help {
+		fmt.Fprintln(call.Out, basicUsage)
+		return 0
 	}
+	standard.Register()
 	ctx, stop, received := notifyTermination(context.Background())
 	defer stop()
-	return runCommand(ctx, *path, Options{RootID: *root}, received, stderr)
+	call.Args = rest
+	err = executeStartup(ctx, path, call)
+	code := launchExitCode(err, received)
+	if code != 0 {
+		fmt.Fprintln(call.Err, &phaseError{phase: "operation", err: err})
+	}
+	return code
 }
 
 func runCommand(ctx context.Context, path string, opts Options, received func() bool, stderr io.Writer) int {
