@@ -13,10 +13,14 @@ type phaseError struct {
 	contextErr error
 	id         string
 	use        string
+	diagnostic *parseDiagnostic
 }
 
 func (e *phaseError) Error() string {
 	if e.phase == "parse" {
+		if e.diagnostic != nil {
+			return "pluginkit app parse: " + e.diagnostic.Error()
+		}
 		return "pluginkit app parse: invalid configuration; expected one object document with unique string keys"
 	}
 	if e.id != "" {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -150,6 +151,46 @@ func TestRunFileAliasKeyValidation(t *testing.T) {
 			}
 			if len(f.snapshot()) != 0 {
 				t.Fatal("constructed invalid configuration", f.snapshot())
+			}
+		})
+	}
+}
+
+func TestRunFileSafeLocatedDiagnostics(t *testing.T) {
+	f := newFixture()
+	for _, tc := range []struct{ name, body, category, location string }{
+		{"duplicate", fmt.Sprintf("main:\n  use: %s\n  config:\n    name: SAMPLE_VALUE\n    name: SAMPLE_OTHER\n", f.kind), "duplicate key", "line=5 column=5"},
+		{"nonstring", fmt.Sprintf("main:\n  use: %s\n  config:\n    42: SAMPLE_VALUE\n", f.kind), "key must be a string", "line=4 column=5"},
+		{"extra", fmt.Sprintf("main: {use: %s}\n---\n{}\n", f.kind), "multiple documents", "line=3 column=1"},
+		{"shape", "[]", "expected an object document", "line=1 column=1"},
+		{"syntax", "main: [SAMPLE_VALUE", "invalid YAML syntax", ""},
+		{"value", fmt.Sprintf("main: {use: %s, config: {name: !!int SAMPLE_VALUE}}", f.kind), "invalid YAML value", ""},
+		{"json duplicate", fmt.Sprintf(`{"main":{"use":%q,"config":{"SAMPLE_KEY":1,"SAMPLE_KEY":2}}}`, f.kind), "duplicate key", "line=1 column="},
+		{"empty", "  \n", "empty document", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeConfig(t, tc.body)
+			err := RunFile(context.Background(), path, Options{})
+			if err == nil {
+				t.Fatal("accepted invalid config")
+			}
+			if tc.name == "empty" && !errors.Is(err, io.EOF) {
+				t.Fatal("lost EOF cause", err)
+			}
+			message := err.Error()
+			for _, want := range []string{fmt.Sprintf("file=%q", path), tc.category, tc.location} {
+				if !strings.Contains(message, want) {
+					t.Fatalf("missing safe detail %q: %s", want, message)
+				}
+			}
+			for _, secret := range []string{"SAMPLE_VALUE", "SAMPLE_OTHER", "SAMPLE_KEY"} {
+				if strings.Contains(message, secret) {
+					t.Fatalf("configuration data leaked: %s", message)
+				}
+			}
+			var phase *phaseError
+			if !errors.As(err, &phase) || errors.Unwrap(err) != phase.err {
+				t.Fatal("underlying error chain changed")
 			}
 		})
 	}

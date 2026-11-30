@@ -135,3 +135,27 @@ func TestRuntimeRootInfo(t *testing.T) {
 		t.Fatalf("closed root=%q %q", id, kind)
 	}
 }
+
+type cyclicConfig struct {
+	Data map[string]any `json:"data"`
+}
+
+func (c *cyclicConfig) SetDefaults() {
+	c.Data = map[string]any{"value": 1}
+	c.Data["left"] = c.Data
+	c.Data["right"] = c.Data
+}
+func TestManagedPreparedConfigCycleFallback(t *testing.T) {
+	kind := fmt.Sprintf("test/prepared/cyclic/%d", preparedIDs.Add(1))
+	pluginkit.Register(kind, func(c cyclicConfig) (*preparedNode, error) { c.Data["value"] = 99; return &preparedNode{}, nil })
+	graph := map[string]any{"main": map[string]any{"use": kind}}
+	r, err := build.Open[*preparedNode](context.Background(), graph, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	report, err := r.Update(context.Background(), graph)
+	if err != nil || report.Committed {
+		t.Fatalf("cyclic config snapshot changed: %+v %v", report, err)
+	}
+}
