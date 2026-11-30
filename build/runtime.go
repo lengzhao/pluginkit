@@ -108,6 +108,19 @@ func Open[T any](ctx context.Context, graph map[string]any, rootID string) (*Run
 	return &Runtime[T]{rootID: rootID, definitions: defs, current: next}, nil
 }
 
+// RootInfo returns the configured root ID and the active plugin kind, without
+// exposing the root object. After Close, the kind is empty. Like other Runtime
+// methods it must not be called synchronously from a Use callback.
+func (r *Runtime[T]) RootInfo() (id, kind string) {
+	r.gate.RLock()
+	defer r.gate.RUnlock()
+	if r.current == nil {
+		return r.rootID, ""
+	}
+	steps := r.current.plan.steps
+	return r.rootID, steps[len(steps)-1].use.Use
+}
+
 // Use runs fn against one complete graph and pins all its dependencies until fn
 // returns. Concurrent callbacks are allowed; plugins retain their normal thread
 // safety contracts. Root, dependencies, streams and other resource-using values
@@ -281,6 +294,14 @@ func (r *Runtime[T]) Close() error {
 // dependency-first order lets invalidation propagate without a separate reverse
 // graph: any rebuilt dependency causes its consumer to rebuild.
 func stageManagedGraph[T any](ctx context.Context, p *plan, configs map[string]any, old *managedGraph[T]) (*managedGraph[T], UpdateReport, []*managedRecord, error) {
+	// Prepared constructor arguments are staging-only data, including nodes whose
+	// existing instances are reused. Never retain constructor-owned work buffers.
+	defer func() {
+		for _, n := range p.steps {
+			n.preparedConfig = reflect.Value{}
+		}
+	}()
+
 	next := &managedGraph[T]{plan: p, records: map[string]*managedRecord{}, configs: configs}
 	oldNodes := map[string]*node{}
 	if old != nil {
@@ -396,7 +417,14 @@ func prepareManagedPlan[T any](rootID string, defs map[string]config.PluginUse) 
 			if err != nil {
 				return nil, nil, err
 			}
-			configs[n.use.ID] = v.Interface()
+			if snapshot, ok := snapshotConfig(v); ok {
+				configs[n.use.ID] = snapshot.Interface()
+				n.preparedConfig = v
+			} else {
+				// Preserve legacy preparation for configs whose private/opaque state
+				// cannot be copied safely. Constructors never receive the snapshot.
+				configs[n.use.ID] = v.Interface()
+			}
 		} else {
 			if len(n.use.Config) > 0 {
 				return nil, nil, fmt.Errorf("instance %q does not take config", n.use.ID)

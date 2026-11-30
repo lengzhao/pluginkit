@@ -129,7 +129,7 @@ err := app.RunFile(ctx, "config.yaml", app.Options{RootID: "main"})
 // 已有配置图时：app.Run(ctx, graph, app.Options{})
 ```
 
-`Run` / `RunFile` 拒绝 nil context；向调用方保留取消及聚合错误的 `errors.Is/As` 链。根执行错误会标明选中的实例 ID 和 kind。生命周期错误可通过 `*build.Error` 的 `StagePrepare` / `StageClose`、实例 ID 和 kind 诊断。
+`Run` / `RunFile` 拒绝 nil context；向调用方保留取消及聚合错误的 `errors.Is/As` 链。根执行错误会标明选中的实例 ID 和 kind。解析诊断显示文件和固定问题类别；能从配置节点或 JSON 偏移可靠取得时显示行列，不拼接可能含配置值的底层错误文本。原始错误仍可通过 `Unwrap` / `errors.Is/As` 获取。生命周期错误可通过 `*build.Error` 的 `StagePrepare` / `StageClose`、实例 ID 和 kind 诊断。
 
 插件仍须编译时 import 注册。启动器不会自动调用依赖的 `Run`、推断业务贡献接口或执行 `Collect/WireSetter`，也不提供热更新。服务并发、CLI 分发和后置装配由入口插件或自定义宿主负责；需要自定义命令行时使用 `RunFile`，`Main` 不透传业务参数。示例见 `examples/main`。
 

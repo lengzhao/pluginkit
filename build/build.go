@@ -140,9 +140,13 @@ func construct(n *node, constructed map[string]any) (any, error) {
 	var args []reflect.Value
 
 	if spec.ConfigType != nil {
-		val, err := prepareConfig(n)
-		if err != nil {
-			return nil, err
+		val := n.preparedConfig
+		if !val.IsValid() {
+			var err error
+			val, err = prepareConfig(n)
+			if err != nil {
+				return nil, err
+			}
 		}
 		args = append(args, val)
 	} else if len(n.use.Config) > 0 {

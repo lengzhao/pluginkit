@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 
@@ -35,31 +34,44 @@ func loadGraph(path string) (map[string]any, error) {
 	if json.Valid(raw) {
 		graph, err := decodeJSONGraph(raw)
 		if err != nil {
-			return nil, &phaseError{phase: "parse", err: err}
+			return nil, parseFailure(path, raw, err, "invalid JSON configuration", nil)
 		}
 		return graph, nil
 	}
 	decoder := yaml.NewDecoder(bytes.NewReader(raw))
 	var doc yaml.Node
 	if err := decoder.Decode(&doc); err != nil {
-		return nil, &phaseError{phase: "parse", err: err}
+		category := "invalid YAML syntax"
+		if err == io.EOF {
+			category = "empty document"
+		}
+		return nil, parseFailure(path, raw, err, category, nil)
 	}
 	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
-		return nil, &phaseError{phase: "parse", err: errors.New("configuration must be an object")}
+		at := &doc
+		if len(doc.Content) > 0 {
+			at = doc.Content[0]
+		}
+		return nil, parseFailure(path, raw, errors.New("configuration must be an object"), "expected an object document", at)
 	}
 	if err := validateYAML(doc.Content[0], make(map[*yaml.Node]bool)); err != nil {
-		return nil, &phaseError{phase: "parse", err: err}
+		return nil, parseFailure(path, raw, err, "invalid YAML configuration", nil)
 	}
 	var extra yaml.Node
 	if err := decoder.Decode(&extra); err != io.EOF {
 		if err == nil {
 			err = errors.New("configuration must contain exactly one document")
+			at := &extra
+			if len(extra.Content) > 0 {
+				at = extra.Content[0]
+			}
+			return nil, parseFailure(path, raw, err, "multiple documents", at)
 		}
-		return nil, &phaseError{phase: "parse", err: err}
+		return nil, parseFailure(path, raw, err, "invalid YAML syntax", nil)
 	}
 	var graph map[string]any
 	if err := doc.Decode(&graph); err != nil {
-		return nil, &phaseError{phase: "parse", err: err}
+		return nil, parseFailure(path, raw, err, "invalid YAML value", nil)
 	}
 	return graph, nil
 }
@@ -78,19 +90,19 @@ func validateYAML(n *yaml.Node, seen map[*yaml.Node]bool) error {
 			aliases := map[*yaml.Node]bool{}
 			for key != nil && key.Kind == yaml.AliasNode {
 				if aliases[key] {
-					return fmt.Errorf("line %d: cyclic configuration key alias", n.Content[i].Line)
+					return diagnosticAt("cyclic key alias", n.Content[i])
 				}
 				aliases[key] = true
 				key = key.Alias
 			}
 			if key == nil {
-				return fmt.Errorf("line %d: invalid configuration key alias", n.Content[i].Line)
+				return diagnosticAt("invalid key alias", n.Content[i])
 			}
 			if key.Kind != yaml.ScalarNode || key.Tag != "!!str" {
-				return fmt.Errorf("line %d: configuration keys must be strings", key.Line)
+				return diagnosticAt("key must be a string", n.Content[i])
 			}
 			if keys[key.Value] {
-				return fmt.Errorf("line %d: duplicate configuration key", key.Line)
+				return diagnosticAt("duplicate key", n.Content[i])
 			}
 			keys[key.Value] = true
 		}
@@ -114,7 +126,7 @@ func decodeJSONGraph(raw []byte) (map[string]any, error) {
 	}
 	graph, ok := value.(map[string]any)
 	if !ok {
-		return nil, errors.New("configuration must be an object")
+		return nil, &parseDiagnostic{category: "expected an object document", line: 1, column: 1, offset: int64(len(raw) - len(bytes.TrimLeft(raw, " \r\n\t")))}
 	}
 	return graph, nil
 }
@@ -136,7 +148,7 @@ func readJSONValue(decoder *json.Decoder) (any, error) {
 				return nil, errors.New("configuration keys must be strings")
 			}
 			if _, exists := object[key]; exists {
-				return nil, errors.New("duplicate configuration key")
+				return nil, &parseDiagnostic{category: "duplicate key", offset: decoder.InputOffset()}
 			}
 			value, err := readJSONValue(decoder)
 			if err != nil {
