@@ -129,6 +129,7 @@ func prepareRootPlan[T any](rootID string, defs map[string]config.PluginUse) (*p
 			return nil, rootPlanError(n, StageDeps, err)
 		}
 		seen := map[string]bool{}
+		bindings := &dependencyPlan{}
 		for _, f := range fields {
 			seen[f.jsonName] = true
 			raw, ok := n.use.Deps[f.jsonName]
@@ -154,12 +155,14 @@ func prepareRootPlan[T any](rootID string, defs map[string]config.PluginUse) (*p
 					return nil, rootPlanError(n, StageDeps, err)
 				}
 			}
+			bindings.bindings = append(bindings.bindings, dependencyBinding{index: f.index, name: f.jsonName, ids: ids})
 		}
 		for key := range n.use.Deps {
 			if !seen[key] {
 				return nil, rootPlanError(n, StageDeps, fmt.Errorf("instance %q has unknown dep %q", n.use.ID, key))
 			}
 		}
+		n.preparedDeps = bindings
 	}
 	return p, nil
 }

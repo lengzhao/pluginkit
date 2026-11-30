@@ -87,33 +87,7 @@ func injectDeps(specType reflect.Type, raw map[string]any, instances map[string]
 		if err != nil {
 			return reflect.Value{}, fmt.Errorf("dep %q: %w", name, err)
 		}
-		fv := structVal.Field(i)
-		if fv.Kind() == reflect.Slice {
-			slice := reflect.MakeSlice(fv.Type(), 0, len(ids))
-			for _, id := range ids {
-				inst, ok := instances[id]
-				if !ok {
-					return reflect.Value{}, fmt.Errorf("unknown instance %q", id)
-				}
-				iv := reflect.ValueOf(inst)
-				elem := reflect.New(fv.Type().Elem()).Elem()
-				if err := assignValue(elem, iv, id); err != nil {
-					return reflect.Value{}, err
-				}
-				slice = reflect.Append(slice, elem)
-			}
-			fv.Set(slice)
-			continue
-		}
-		if len(ids) != 1 {
-			return reflect.Value{}, fmt.Errorf("dep %q is not a slice, need exactly one instance id", name)
-		}
-		inst, ok := instances[ids[0]]
-		if !ok {
-			return reflect.Value{}, fmt.Errorf("unknown instance %q", ids[0])
-		}
-		iv := reflect.ValueOf(inst)
-		if err := assignValue(fv, iv, ids[0]); err != nil {
+		if err := assignDependency(structVal.Field(i), name, ids, instances); err != nil {
 			return reflect.Value{}, err
 		}
 	}
@@ -143,4 +117,58 @@ func assignValue(fv, iv reflect.Value, id string) error {
 		return nil
 	}
 	return fmt.Errorf("instance %q (%s) is not assignable to %s", id, iv.Type(), want)
+}
+
+// dependencyPlan stores only fields explicitly supplied by the graph. Missing
+// optional fields retain any initial values supplied by custom JSON decoding.
+type dependencyPlan struct{ bindings []dependencyBinding }
+type dependencyBinding struct {
+	index int
+	name  string
+	ids   []string
+}
+
+func injectPreparedDeps(typ reflect.Type, p *dependencyPlan, instances map[string]any) (reflect.Value, error) {
+	// Keep custom UnmarshalJSON invocation and failure timing at construction.
+	val, err := decodeValue(typ, map[string]any{})
+	if err != nil {
+		return reflect.Value{}, err
+	}
+	target := val
+	if target.Kind() == reflect.Pointer {
+		target = target.Elem()
+	}
+	for _, binding := range p.bindings {
+		if err := assignDependency(target.Field(binding.index), binding.name, binding.ids, instances); err != nil {
+			return reflect.Value{}, err
+		}
+	}
+	return val, nil
+}
+func assignDependency(fv reflect.Value, name string, ids []string, instances map[string]any) error {
+	if fv.Kind() == reflect.Slice {
+		slice := reflect.MakeSlice(fv.Type(), 0, len(ids))
+		for _, id := range ids {
+			inst, ok := instances[id]
+			if !ok {
+				return fmt.Errorf("unknown instance %q", id)
+			}
+			iv := reflect.ValueOf(inst)
+			elem := reflect.New(fv.Type().Elem()).Elem()
+			if err := assignValue(elem, iv, id); err != nil {
+				return err
+			}
+			slice = reflect.Append(slice, elem)
+		}
+		fv.Set(slice)
+		return nil
+	}
+	if len(ids) != 1 {
+		return fmt.Errorf("dep %q is not a slice, need exactly one instance id", name)
+	}
+	inst, ok := instances[ids[0]]
+	if !ok {
+		return fmt.Errorf("unknown instance %q", ids[0])
+	}
+	return assignValue(fv, reflect.ValueOf(inst), ids[0])
 }

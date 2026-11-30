@@ -46,8 +46,7 @@ func runtimeChanges[T any](old *managedGraph[T], p *plan, configs map[string]any
 		if prev != nil {
 			dirty = prev.use.Use != n.use.Use || !reflect.DeepEqual(old.configs[n.use.ID], configs[n.use.ID]) || !sameDependencies(prev.use.Deps, n.use.Deps)
 		}
-		ids, _ := collectDepIDs(n.use.Deps)
-		for _, id := range ids {
+		for _, id := range n.depIDs {
 			dirty = dirty || rebuild[id]
 		}
 		rebuild[n.use.ID] = dirty
