@@ -1,0 +1,7 @@
+main:
+  use: example/main-application
+  deps:
+    message:
+      use: example/main-message
+      config:
+        text: Hello from the main plugin
