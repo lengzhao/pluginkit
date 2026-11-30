@@ -678,3 +678,60 @@ func TestRebuildReportSeparatesPlanFromFailure(t *testing.T) {
 		t.Fatalf("no-op: %+v %v", report, err)
 	}
 }
+
+var lifecycleSentinel = errors.New("lifecycle sentinel")
+
+type metadataConfig struct {
+	Cancel bool `json:"cancel"`
+}
+type metadataNode struct{ cancel bool }
+
+func (n *metadataNode) Prepare(context.Context) error {
+	if n.cancel {
+		return context.Canceled
+	}
+	return lifecycleSentinel
+}
+func (n *metadataNode) Close(context.Context) error {
+	if n.cancel {
+		return context.Canceled
+	}
+	return lifecycleSentinel
+}
+func init() {
+	pluginkit.Register("test/lifecycle-metadata", func(c metadataConfig) (*metadataNode, error) { return &metadataNode{cancel: c.Cancel}, nil })
+}
+func errorStages(err error, out map[build.Stage]*build.Error) {
+	if e, ok := err.(*build.Error); ok {
+		out[e.Stage] = e
+	}
+	if multi, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, e := range multi.Unwrap() {
+			errorStages(e, out)
+		}
+	} else if single, ok := err.(interface{ Unwrap() error }); ok {
+		errorStages(single.Unwrap(), out)
+	}
+}
+func TestManagedLifecycleErrorMetadata(t *testing.T) {
+	_, err := build.Open[any](context.Background(), map[string]any{"main": map[string]any{"use": "test/lifecycle-metadata"}}, "main")
+	if !errors.Is(err, lifecycleSentinel) {
+		t.Fatalf("lost sentinel: %v", err)
+	}
+	stages := map[build.Stage]*build.Error{}
+	errorStages(err, stages)
+	for _, stage := range []build.Stage{build.StagePrepare, build.StageClose} {
+		e := stages[stage]
+		if e == nil || e.ID != "main" || e.Use != "test/lifecycle-metadata" {
+			t.Fatalf("missing metadata %s: %#v", stage, e)
+		}
+	}
+}
+func TestManagedCancelAndCleanupError(t *testing.T) {
+	_, err := build.Open[any](context.Background(), map[string]any{"main": map[string]any{"use": "test/lifecycle-metadata", "config": map[string]any{"cancel": true}}}, "main")
+	stages := map[build.Stage]*build.Error{}
+	errorStages(err, stages)
+	if stages[build.StageClose] == nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("lost cleanup cancellation: %v", err)
+	}
+}

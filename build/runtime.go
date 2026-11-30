@@ -55,6 +55,7 @@ var (
 
 type managedRecord struct {
 	id    string
+	use   string
 	value any
 }
 type managedGraph[T any] struct {
@@ -349,7 +350,7 @@ func stageManagedGraph[T any](ctx context.Context, p *plan, configs map[string]a
 				return fail(i, fmt.Errorf("candidate %q aliases another candidate", n.use.ID))
 			}
 		}
-		record := &managedRecord{id: n.use.ID, value: value}
+		record := &managedRecord{id: n.use.ID, use: n.use.Use, value: value}
 		created = append(created, record)
 		next.records[n.use.ID] = record
 		values[n.use.ID] = value
@@ -363,7 +364,7 @@ func stageManagedGraph[T any](ctx context.Context, p *plan, configs map[string]a
 		}
 		if prep, ok := value.(pluginkit.Preparer); ok {
 			if err := prep.Prepare(ctx); err != nil {
-				return fail(i, fmt.Errorf("prepare %q: %w", n.use.ID, err))
+				return fail(i, assembleErr(n.field, n.use.Use, n.use.ID, StagePrepare, err))
 			}
 		}
 	}
@@ -461,7 +462,7 @@ func closeRecords(records []*managedRecord) ([]InstanceError, error) {
 		record := records[i]
 		if err := closeRuntimeValue(record.value); err != nil {
 			cleanup = append(cleanup, InstanceError{ID: record.id, Err: err})
-			errs = append(errs, fmt.Errorf("close %q: %w", record.id, err))
+			errs = append(errs, assembleErr(record.id, record.use, record.id, StageClose, err))
 		}
 	}
 	return cleanup, errors.Join(errs...)

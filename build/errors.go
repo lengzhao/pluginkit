@@ -6,6 +6,8 @@ import "fmt"
 type Stage string
 
 const (
+	StagePrepare   Stage = "prepare"
+	StageClose     Stage = "close"
 	StageResolve   Stage = "resolve"
 	StageDecode    Stage = "decode"
 	StageValidate  Stage = "validate"
