@@ -1,0 +1,4 @@
+main:
+  use: example/startup
+  config:
+    message: Hello from the startup plugin graph

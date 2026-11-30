@@ -1,0 +1,16 @@
+bootstrap:
+  use: pluginkit/app/cli
+  config:
+    defaultCommand: run
+  deps:
+    commands:
+      - use: pluginkit/command/run
+        deps:
+          source: files
+      - use: pluginkit/command/manager
+        config:
+          addr: ':8080'
+        deps:
+          source: files
+files:
+  use: pluginkit/source/file

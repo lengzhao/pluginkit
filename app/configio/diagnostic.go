@@ -1,4 +1,4 @@
-package app
+package configio
 
 import (
 	"fmt"
@@ -54,5 +54,14 @@ func parseFailure(path string, raw []byte, err error, category string, node *yam
 			}
 		}
 	}
-	return &phaseError{phase: "parse", err: err, diagnostic: d}
+	return &ParseError{cause: err, diagnostic: d}
 }
+
+// ParseError displays only safe parser diagnostics while retaining its cause.
+type ParseError struct {
+	cause      error
+	diagnostic *parseDiagnostic
+}
+
+func (e *ParseError) Error() string { return e.diagnostic.Error() }
+func (e *ParseError) Unwrap() error { return e.cause }

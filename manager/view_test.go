@@ -1,6 +1,8 @@
 package manager
 
 import (
+	"fmt"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lengzhao/pluginkit"
@@ -27,16 +29,19 @@ type viewPlugin struct{ cfg viewCfg }
 
 func (p *viewPlugin) Name() string { return "view" }
 
+var viewKindIDs atomic.Uint64
+
 func TestProjectViewFieldKinds(t *testing.T) {
 	ensureTestPlugins(t)
-	pluginkit.Register("view-typed", func(cfg viewCfg) (*viewPlugin, error) {
+	kind := fmt.Sprintf("view-typed/%d", viewKindIDs.Add(1))
+	pluginkit.Register(kind, func(cfg viewCfg) (*viewPlugin, error) {
 		return &viewPlugin{cfg: cfg}, nil
 	})
 
 	doc := Document{
 		RootID: "root",
 		Plugin: PluginNode{
-			Use:    "view-typed",
+			Use:    kind,
 			Config: map[string]any{"model": "gpt-4", "timeout": 10, "debug": true},
 			Deps:   map[string]any{},
 		},

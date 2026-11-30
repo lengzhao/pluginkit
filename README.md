@@ -131,7 +131,37 @@ err := app.RunFile(ctx, "config.yaml", app.Options{RootID: "main"})
 
 `Run` / `RunFile` 拒绝 nil context；向调用方保留取消及聚合错误的 `errors.Is/As` 链。根执行错误会标明选中的实例 ID 和 kind。解析诊断显示文件和固定问题类别；能从配置节点或 JSON 偏移可靠取得时显示行列，不拼接可能含配置值的底层错误文本。原始错误仍可通过 `Unwrap` / `errors.Is/As` 获取。生命周期错误可通过 `*build.Error` 的 `StagePrepare` / `StageClose`、实例 ID 和 kind 诊断。
 
-插件仍须编译时 import 注册。启动器不会自动调用依赖的 `Run`、推断业务贡献接口或执行 `Collect/WireSetter`，也不提供热更新。服务并发、CLI 分发和后置装配由入口插件或自定义宿主负责；需要自定义命令行时使用 `RunFile`，`Main` 不透传业务参数。示例见 `examples/main`。
+插件仍须编译时 import 注册。启动器不会自动调用依赖的 `Run`、推断业务贡献接口或执行 `Collect/WireSetter`，也不提供热更新。服务并发和后置装配由入口插件或自定义宿主负责；`Main` 使用可组合 CLI 启动图，不透传业务参数。原入口示例见 `examples/main`。
+
+### 可组合的启动层
+
+`app.Main()` 默认仍执行 `config.yaml` 的 `main`，并提供 `run` 和元数据帮助。
+可通过开头的 `--bootstrap FILE` 指定独立启动图，根固定为 `bootstrap`：
+
+```bash
+go run ./examples/app-startup --bootstrap examples/app-startup/bootstrap.yaml help
+go run ./examples/app-startup --bootstrap examples/app-startup/bootstrap.yaml run --config examples/app-startup/config.yaml
+go run ./examples/app-startup --bootstrap examples/app-startup/bootstrap.yaml manager --config examples/app-startup/config.yaml
+```
+
+启动图用普通 `use/config/deps` 组合 `pluginkit/app/cli`、`pluginkit/command/run` 和 `pluginkit/source/file`。
+`app/plugins/manager` 须显式 import 注册，并在启动图 commands 中加入 `pluginkit/command/manager`；默认二进制不引入 Manager UI。
+完整配置和可运行示例见 [examples/app-startup](examples/app-startup/README.md)。
+
+bootstrap 文件整体替换默认图，不自动发现/合并/递归；相对路径始终基于进程工作目录。
+`app --help` 是无需读配置/构造图的基础帮助；`app --bootstrap FILE help [command]` 提供定制命令帮助。
+启动图中的 Launcher/Command/Source 在构造与 Prepare 时只声明和校验，选中命令 Execute 后才加载配置或启动服务。
+Source 只返回字节快照，固定解码器严格检查业务配置；两张图分别拥有实例，子作用域先回收。
+
+宿主独占信号、标准流和退出码；插件不调用 os.Exit、不注册信号、不关闭借用流。
+成功/帮助和实际信号引发的纯取消为 0，参数用法错误为 2，初始化/业务/清理错误为 1；不会因为嵌套业务中含 UsageError 而误判为参数错误。
+Manager 不带 --config 时打开空工作台；显式文件错误不回退为空，root 默认 main。
+编辑和导入不触发业务构造/运行、自动保存或热更新，现有程序化回调保持可用。
+初始文档错误显示配置源提供的可显示 Origin，并区分 YAML 解析、所选根和文档结构错误；`manager.ImportError` 的 Category 可供程序判定，原始错误仍在 Unwrap 链中，公开诊断不包含文档值。
+
+嵌入式宿主可用 `app/launch.Execute` 执行启动图，自行提供 context 和 `Invocation` 的 Args/In/Out/Err；协议见该包文档。
+仅 import `app` 或调用 `app.Run/RunFile` 不登记标准启动 kind；自定义宿主需要默认图时显式调用 `app/presets/standard.Register()` 和 `Graph()`。
+
 
 ## 作用域生命周期与操作结果
 

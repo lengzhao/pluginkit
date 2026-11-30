@@ -40,13 +40,14 @@ type hookPlugin struct {
 func (p *hookPlugin) Name() string { return "hook" }
 
 func TestConfigHooksValueConfig(t *testing.T) {
-	pluginkit.Register("hook-value", func(cfg hookCfg) (*hookPlugin, error) {
+	pluginKind := kind(t, "hook-value")
+	pluginkit.Register(pluginKind, func(cfg hookCfg) (*hookPlugin, error) {
 		return &hookPlugin{timeout: cfg.Timeout, mode: cfg.Mode}, nil
 	})
 
 	graph := map[string]any{
 		"tool": config.PluginUse{
-			Use:    "hook-value",
+			Use:    pluginKind,
 			Config: map[string]any{"mode": "fast"},
 		},
 	}
@@ -63,13 +64,14 @@ func TestConfigHooksValueConfig(t *testing.T) {
 }
 
 func TestConfigHooksPointerConfig(t *testing.T) {
-	pluginkit.Register("hook-ptr", func(cfg *hookCfg) (*hookPlugin, error) {
+	pluginKind := kind(t, "hook-ptr")
+	pluginkit.Register(pluginKind, func(cfg *hookCfg) (*hookPlugin, error) {
 		return &hookPlugin{timeout: cfg.Timeout, mode: cfg.Mode}, nil
 	})
 
 	graph := map[string]any{
 		"tool": config.PluginUse{
-			Use:    "hook-ptr",
+			Use:    pluginKind,
 			Config: map[string]any{"mode": "safe", "timeout": 10},
 		},
 	}
@@ -83,13 +85,14 @@ func TestConfigHooksPointerConfig(t *testing.T) {
 }
 
 func TestConfigHooksValidateError(t *testing.T) {
-	pluginkit.Register("hook-bad", func(cfg hookCfg) (*hookPlugin, error) {
+	pluginKind := kind(t, "hook-bad")
+	pluginkit.Register(pluginKind, func(cfg hookCfg) (*hookPlugin, error) {
 		return &hookPlugin{timeout: cfg.Timeout, mode: cfg.Mode}, nil
 	})
 
 	graph := map[string]any{
 		"tool": config.PluginUse{
-			Use:    "hook-bad",
+			Use:    pluginKind,
 			Config: map[string]any{"mode": "yolo"},
 		},
 	}
@@ -104,7 +107,7 @@ func TestConfigHooksValidateError(t *testing.T) {
 	if aerr.Stage != StageValidate {
 		t.Fatalf("expected stage %q, got %q", StageValidate, aerr.Stage)
 	}
-	if aerr.ID != "tool" || aerr.Use != "hook-bad" {
+	if aerr.ID != "tool" || aerr.Use != pluginKind {
 		t.Fatalf("unexpected error identity: %+v", aerr)
 	}
 	if !strings.Contains(err.Error(), "mode must be fast or safe") {
@@ -123,20 +126,22 @@ type hookParent struct {
 func (p *hookParent) Run() string { return "parent" }
 
 func TestValidatePlanAggregatesConfigErrors(t *testing.T) {
-	pluginkit.Register("hook-plan", func(cfg hookCfg) (*hookPlugin, error) {
+	toolKind := kind(t, "hook-plan")
+	pluginkit.Register(toolKind, func(cfg hookCfg) (*hookPlugin, error) {
 		return &hookPlugin{timeout: cfg.Timeout, mode: cfg.Mode}, nil
 	})
-	pluginkit.Register("hook-parent", func(_ struct{}, deps hookParentDeps) (*hookParent, error) {
+	parentKind := kind(t, "hook-parent")
+	pluginkit.Register(parentKind, func(_ struct{}, deps hookParentDeps) (*hookParent, error) {
 		return &hookParent{tools: deps.Tools}, nil
 	})
 
 	graph := map[string]any{
 		"root": config.PluginUse{
-			Use: "hook-parent",
+			Use: parentKind,
 			Deps: map[string]any{
 				"tools": []any{
-					map[string]any{"use": "hook-plan", "config": map[string]any{"mode": "x"}},
-					map[string]any{"use": "hook-plan", "config": map[string]any{"mode": "y"}},
+					map[string]any{"use": toolKind, "config": map[string]any{"mode": "x"}},
+					map[string]any{"use": toolKind, "config": map[string]any{"mode": "y"}},
 				},
 			},
 		},
@@ -157,10 +162,10 @@ func TestValidatePlanAggregatesConfigErrors(t *testing.T) {
 	// 合法配置通过校验，且 SetDefaults 不报错。
 	ok := map[string]any{
 		"root": config.PluginUse{
-			Use: "hook-parent",
+			Use: parentKind,
 			Deps: map[string]any{
 				"tools": []any{
-					map[string]any{"use": "hook-plan", "config": map[string]any{"mode": "fast"}},
+					map[string]any{"use": toolKind, "config": map[string]any{"mode": "fast"}},
 				},
 			},
 		},
