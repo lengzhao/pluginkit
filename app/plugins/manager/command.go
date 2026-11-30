@@ -67,9 +67,9 @@ func (c *command) Execute(ctx context.Context, call launch.Invocation) error {
 	if explicit {
 		doc, err := c.source.Load(ctx, *path)
 		if err != nil {
-			return err
+			return fmt.Errorf("load configuration: %w", err)
 		}
-		cfg["initialYAML"] = string(doc.Data)
+		cfg["initialYAML"] = doc.Data
 		cfg["rootID"] = *root
 	}
 	graph := map[string]any{"manager": map[string]any{"use": ServiceKind, "config": cfg}}

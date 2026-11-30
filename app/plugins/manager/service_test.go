@@ -81,3 +81,28 @@ func TestShutdownFailure(t *testing.T) {
 		t.Fatal("did not wait for worker")
 	}
 }
+
+type lateFailureHTTP struct {
+	stop chan struct{}
+	boom error
+}
+
+func (f *lateFailureHTTP) Serve(l net.Listener) error     { defer l.Close(); <-f.stop; return f.boom }
+func (f *lateFailureHTTP) Shutdown(context.Context) error { close(f.stop); return nil }
+func (f *lateFailureHTTP) Close() error                   { return nil }
+func TestCloseReportsLateServeFailure(t *testing.T) {
+	s, _ := newService(serviceConfig{Addr: "127.0.0.1:0"})
+	boom := errors.New("late worker failure")
+	s.http = &lateFailureHTTP{stop: make(chan struct{}), boom: boom}
+	if err := s.Prepare(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := s.Run(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if err := s.Close(context.Background()); !errors.Is(err, boom) {
+		t.Fatalf("worker failure lost: %v", err)
+	}
+}

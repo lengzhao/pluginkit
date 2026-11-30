@@ -60,6 +60,10 @@ func (r *router) Execute(ctx context.Context, call launch.Invocation) error {
 	if !ok {
 		return &launch.UsageError{Reason: "unknown command"}
 	}
+	if len(call.Args) == 1 && (call.Args[0] == "--help" || call.Args[0] == "-h") {
+		_, err := fmt.Fprintln(call.Out, command.Help())
+		return err
+	}
 	return command.Execute(ctx, call)
 }
 func (r *router) help(call launch.Invocation) error {

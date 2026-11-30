@@ -69,3 +69,17 @@ func TestRunCommand(t *testing.T) {
 		t.Fatal(err, s.calls)
 	}
 }
+
+type failedSource struct{ err error }
+
+func (s failedSource) Load(context.Context, string) (configio.Document, error) {
+	return configio.Document{}, s.err
+}
+func TestSourceUsageErrorIsLoadFailure(t *testing.T) {
+	cause := &launch.UsageError{Reason: "internal source parsing"}
+	c, _ := New(struct{}{}, Deps{Source: failedSource{cause}})
+	err := c.Execute(context.Background(), launch.Invocation{})
+	if _, direct := err.(*launch.UsageError); direct || !errors.Is(err, cause) {
+		t.Fatalf("unqualified source failure: %v", err)
+	}
+}

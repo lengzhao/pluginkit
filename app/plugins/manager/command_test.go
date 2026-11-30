@@ -3,6 +3,7 @@ package manager
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"github.com/lengzhao/pluginkit"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 )
 
 type source struct {
@@ -54,14 +56,25 @@ func TestManagerCommandInputs(t *testing.T) {
 func TestManagerCommandServesWithoutRunningBusiness(t *testing.T) {
 	constructed := 0
 	pluginkit.Register("test/manager-edit-only", func() (int, error) { constructed++; return 1, nil })
-	for _, args := range [][]string{nil, {"--config", "x", "--root", "selected"}} {
+	body := "selected: {use: test/manager-edit-only}\nother: {use: missing}"
+	encoded := []byte{0xff, 0xfe}
+	for _, r := range utf16.Encode([]rune(body)) {
+		encoded = binary.LittleEndian.AppendUint16(encoded, r)
+	}
+	for _, tc := range []struct {
+		args []string
+		data string
+	}{
+		{nil, body}, {[]string{"--config", "x", "--root", "selected"}, body}, {[]string{"--config", "x", "--root", "selected"}, string(encoded)},
+	} {
+		args := tc.args
 		reservation, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
 		}
 		addr := reservation.Addr().String()
 		reservation.Close()
-		s := &source{data: "selected: {use: test/manager-edit-only}\nother: {use: missing}"}
+		s := &source{data: tc.data}
 		c, _ := New(Config{Addr: addr}, Deps{Source: s})
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)
@@ -114,5 +127,14 @@ func TestManagerCommandParseDiagnosticSafe(t *testing.T) {
 	err := c.Execute(context.Background(), launch.Invocation{Args: []string{"--config", "input"}})
 	if err == nil || strings.Contains(err.Error(), "SENSITIVE_VALUE") {
 		t.Fatalf("unsafe public parse diagnostic: %v", err)
+	}
+}
+
+func TestSourceUsageErrorIsLoadFailure(t *testing.T) {
+	cause := &launch.UsageError{Reason: "internal source parsing"}
+	c, _ := New(Config{}, Deps{Source: &source{err: cause}})
+	err := c.Execute(context.Background(), launch.Invocation{Args: []string{"--config", "x"}})
+	if _, direct := err.(*launch.UsageError); direct || !errors.Is(err, cause) {
+		t.Fatalf("unqualified source failure: %v", err)
 	}
 }

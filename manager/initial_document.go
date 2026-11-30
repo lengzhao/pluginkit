@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"gopkg.in/yaml.v3"
 	"net/http"
-	"reflect"
+	"time"
 )
 
 // FromYAMLWithRoot imports a document using an explicit root rather than inference.
@@ -87,6 +87,9 @@ func checkInitialDep(raw any) error {
 
 // NewWithDocument returns a pure Handler with a detached initial document.
 // InitialYAML cannot also be set. No application constructors are invoked.
+// Config values must be ordinary YAML/JSON scalars, time.Time, []byte,
+// map[string]any or []any. Dependencies also accept PluginNode/[]PluginNode.
+// Custom mutable Go objects must be converted to document values first.
 func NewWithDocument(opts Options, doc Document) (http.Handler, error) {
 	if opts.InitialYAML != "" {
 		return nil, fmt.Errorf("InitialYAML and initial Document are mutually exclusive")
@@ -109,67 +112,101 @@ func NewWithDocument(opts Options, doc Document) (http.Handler, error) {
 			return nil, err
 		}
 	}
-	snapshot := copyInitialValue(reflect.ValueOf(doc)).Interface().(Document)
+	value, err := copyInitialValue(doc)
+	if err != nil {
+		return nil, err
+	}
+	snapshot := value.(Document)
 	return newHandler(opts, &snapshot)
 }
 
-// Preserve concrete scalar types (notably integers and json.Number). Maps,
-// slices, pointers and exported struct fields are detached recursively.
-func copyInitialValue(v reflect.Value) reflect.Value {
-	if !v.IsValid() {
-		return v
-	}
-	switch v.Kind() {
-	case reflect.Interface:
-		if v.IsNil() {
-			return reflect.Zero(v.Type())
+// Copy only document values we can fully detach. Arbitrary custom Go objects
+// (including structs hiding mutable state) must be converted by their caller.
+func copyInitialValue(raw any) (any, error) {
+	switch v := raw.(type) {
+	case nil, bool, string, json.Number, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64, time.Time:
+		return v, nil
+	case []byte:
+		if v == nil {
+			return v, nil
 		}
-		out := reflect.New(v.Type()).Elem()
-		out.Set(copyInitialValue(v.Elem()))
-		return out
-	case reflect.Pointer:
-		if v.IsNil() {
-			return reflect.Zero(v.Type())
+		out := make([]byte, len(v))
+		copy(out, v)
+		return out, nil
+	case map[string]any:
+		if v == nil {
+			return v, nil
 		}
-		out := reflect.New(v.Type().Elem())
-		out.Elem().Set(copyInitialValue(v.Elem()))
-		return out
-	case reflect.Map:
-		if v.IsNil() {
-			return reflect.Zero(v.Type())
-		}
-		out := reflect.MakeMapWithSize(v.Type(), v.Len())
-		it := v.MapRange()
-		for it.Next() {
-			out.SetMapIndex(it.Key(), copyInitialValue(it.Value()))
-		}
-		return out
-	case reflect.Slice:
-		if v.IsNil() {
-			return reflect.Zero(v.Type())
-		}
-		out := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
-		for i := 0; i < v.Len(); i++ {
-			out.Index(i).Set(copyInitialValue(v.Index(i)))
-		}
-		return out
-	case reflect.Array:
-		out := reflect.New(v.Type()).Elem()
-		for i := 0; i < v.Len(); i++ {
-			out.Index(i).Set(copyInitialValue(v.Index(i)))
-		}
-		return out
-	case reflect.Struct:
-		out := reflect.New(v.Type()).Elem()
-		out.Set(v)
-		for i := 0; i < v.NumField(); i++ {
-			if out.Field(i).CanSet() && v.Type().Field(i).IsExported() {
-				out.Field(i).Set(copyInitialValue(v.Field(i)))
+		out := make(map[string]any, len(v))
+		for k, item := range v {
+			copy, err := copyInitialValue(item)
+			if err != nil {
+				return nil, err
 			}
+			out[k] = copy
 		}
-		return out
+		return out, nil
+	case []any:
+		if v == nil {
+			return v, nil
+		}
+		out := make([]any, len(v))
+		for i, item := range v {
+			copy, err := copyInitialValue(item)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = copy
+		}
+		return out, nil
+	case []PluginNode:
+		if v == nil {
+			return v, nil
+		}
+		out := make([]PluginNode, len(v))
+		for i, item := range v {
+			copy, err := copyInitialValue(item)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = copy.(PluginNode)
+		}
+		return out, nil
+	case map[string]PluginNode:
+		if v == nil {
+			return v, nil
+		}
+		out := make(map[string]PluginNode, len(v))
+		for k, item := range v {
+			copy, err := copyInitialValue(item)
+			if err != nil {
+				return nil, err
+			}
+			out[k] = copy.(PluginNode)
+		}
+		return out, nil
+	case PluginNode:
+		cfg, err := copyInitialValue(v.Config)
+		if err != nil {
+			return nil, err
+		}
+		deps, err := copyInitialValue(v.Deps)
+		if err != nil {
+			return nil, err
+		}
+		return PluginNode{Use: v.Use, Config: cfg.(map[string]any), Deps: deps.(map[string]any)}, nil
+	case Document:
+		node, err := copyInitialValue(v.Plugin)
+		if err != nil {
+			return nil, err
+		}
+		shared, err := copyInitialValue(v.Shared)
+		if err != nil {
+			return nil, err
+		}
+		return Document{RootID: v.RootID, Plugin: node.(PluginNode), Shared: shared.(map[string]PluginNode)}, nil
 	default:
-		return v
+		return nil, fmt.Errorf("unsupported initial document value type %T; use YAML/JSON document values", raw)
 	}
 }
 

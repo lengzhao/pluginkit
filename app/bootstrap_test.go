@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"github.com/lengzhao/pluginkit"
+	"github.com/lengzhao/pluginkit/app/configio"
 	"github.com/lengzhao/pluginkit/app/launch"
+	"github.com/lengzhao/pluginkit/app/presets/standard"
 	"github.com/lengzhao/pluginkit/build"
 	"reflect"
 	"strings"
@@ -111,5 +113,22 @@ func TestLaunchCancellationAndInitializationClassification(t *testing.T) {
 	err = launch.Execute(context.Background(), map[string]any{"bootstrap": map[string]any{"use": "test/launch-constructor-usage"}}, launch.Invocation{})
 	if got := launchExitCode(err, func() bool { return false }); got != 1 {
 		t.Fatal(got, err)
+	}
+}
+
+type loadFailureSource struct{ err error }
+
+func (s loadFailureSource) Load(context.Context, string) (configio.Document, error) {
+	return configio.Document{}, s.err
+}
+func TestSourceFailureExitCode(t *testing.T) {
+	cause := &launch.UsageError{Reason: "source internal failure"}
+	pluginkit.Register("test/source-failure-exit", func() (loadFailureSource, error) { return loadFailureSource{cause}, nil })
+	standard.Register()
+	graph := standard.Graph()
+	graph["files"] = map[string]any{"use": "test/source-failure-exit"}
+	err := launch.Execute(context.Background(), graph, launch.Invocation{})
+	if got := launchExitCode(err, func() bool { return false }); got != 1 || !errors.Is(err, cause) {
+		t.Fatalf("code=%d err=%v", got, err)
 	}
 }

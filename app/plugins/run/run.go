@@ -50,7 +50,7 @@ func (c *command) Execute(ctx context.Context, call launch.Invocation) error {
 	}
 	doc, err := c.source.Load(ctx, *path)
 	if err != nil {
-		return err
+		return fmt.Errorf("load configuration: %w", err)
 	}
 	graph, err := configio.Decode(doc)
 	if err != nil {

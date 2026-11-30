@@ -2,10 +2,12 @@ package manager
 
 import (
 	"encoding/json"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestFromYAMLWithRoot(t *testing.T) {
@@ -51,5 +53,25 @@ func TestNewWithDocumentRejectsMalformedDependency(t *testing.T) {
 	doc := Document{RootID: "main", Plugin: PluginNode{Use: "missing", Deps: map[string]any{"bad": 17}}}
 	if _, err := NewWithDocument(Options{}, doc); err == nil {
 		t.Fatal("malformed dependency silently removed")
+	}
+}
+
+func TestInitialDocumentRejectsMutableCustomValues(t *testing.T) {
+	doc := Document{RootID: "main", Plugin: PluginNode{Use: "missing", Config: map[string]any{"n": big.NewInt(9007199254740993)}}}
+	if _, err := NewWithDocument(Options{}, doc); err == nil {
+		t.Fatal("accepted custom mutable value without a reliable snapshot")
+	}
+}
+func TestInitialDocumentParserValueSnapshot(t *testing.T) {
+	doc := Document{RootID: "main", Plugin: PluginNode{Use: "missing", Config: map[string]any{"time": time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC), "items": []any{int64(9007199254740993)}}}}
+	handler, err := NewWithDocument(Options{}, doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc.Plugin.Config["items"].([]any)[0] = int64(7)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/bootstrap", nil))
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "9007199254740993") {
+		t.Fatal(rec.Code, rec.Body.String())
 	}
 }

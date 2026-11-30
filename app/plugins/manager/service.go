@@ -12,7 +12,7 @@ import (
 
 type serviceConfig struct {
 	Addr        string `json:"addr"`
-	InitialYAML string `json:"initialYAML"`
+	InitialYAML []byte `json:"initialYAML"`
 	RootID      string `json:"rootID"`
 }
 type httpService interface {
@@ -21,13 +21,14 @@ type httpService interface {
 	Close() error
 }
 type service struct {
-	addr      string
-	http      httpService
-	listener  net.Listener
-	done      chan struct{}
-	serveErr  error
-	closeOnce sync.Once
-	closeErr  error
+	addr          string
+	http          httpService
+	listener      net.Listener
+	done          chan struct{}
+	serveErr      error
+	serveReported bool
+	closeOnce     sync.Once
+	closeErr      error
 }
 
 func newService(cfg serviceConfig) (*service, error) {
@@ -36,12 +37,12 @@ func newService(cfg serviceConfig) (*service, error) {
 	}
 	var handler http.Handler
 	var err error
-	if cfg.RootID != "" || cfg.InitialYAML != "" {
+	if cfg.RootID != "" || len(cfg.InitialYAML) != 0 {
 		if cfg.RootID == "" {
 			cfg.RootID = "main"
 		}
 		var doc editor.Document
-		doc, err = editor.FromYAMLWithRoot([]byte(cfg.InitialYAML), cfg.RootID)
+		doc, err = editor.FromYAMLWithRoot(cfg.InitialYAML, cfg.RootID)
 		if err != nil {
 			return nil, &documentError{cause: err}
 		}
@@ -78,11 +79,13 @@ func (s *service) Prepare(ctx context.Context) error {
 func (s *service) Run(ctx context.Context) error {
 	select {
 	case <-s.done:
+		s.serveReported = s.serveErr != nil
 		return s.serveErr
 	case <-ctx.Done():
 		select {
 		case <-s.done:
 			if s.serveErr != nil {
+				s.serveReported = s.serveErr != nil
 				return s.serveErr
 			}
 		default:
@@ -102,6 +105,9 @@ func (s *service) Close(context.Context) error {
 			s.closeErr = errors.Join(s.closeErr, s.http.Close())
 		}
 		<-s.done
+		if !s.serveReported {
+			s.closeErr = errors.Join(s.closeErr, s.serveErr)
+		}
 	})
 	return s.closeErr
 }

@@ -81,3 +81,20 @@ func TestHelpIsInert(t *testing.T) {
 		t.Fatal("help executed command")
 	}
 }
+
+func TestDirectCommandHelpIsMetadata(t *testing.T) {
+	for _, arg := range []string{"--help", "-h"} {
+		count := 0
+		var args []string
+		out := &bytes.Buffer{}
+		router, _ := New(Config{DefaultCommand: "custom"}, Deps{Commands: []launch.Command{&command{"custom", &count, &args}}})
+		err := router.Execute(context.Background(), launch.Invocation{Args: []string{"custom", arg}, Out: out})
+		if err != nil || count != 0 || !strings.Contains(out.String(), "usage: custom") {
+			t.Fatalf("err=%v executions=%d help=%q", err, count, out.String())
+		}
+		out.Reset()
+		if err := router.Execute(context.Background(), launch.Invocation{Args: []string{"custom", "--config", "--help"}, Out: out}); err != nil || count != 1 || !reflect.DeepEqual(args, []string{"--config", "--help"}) {
+			t.Fatal("stole option value", err, count, args)
+		}
+	}
+}
