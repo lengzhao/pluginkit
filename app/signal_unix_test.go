@@ -90,7 +90,7 @@ func TestMainSignalExit(t *testing.T) {
 			mode string
 			want int
 		}{
-			{"cancel", 0}, {"cancel-nil", 0}, {"business", 1}, {"close-error", 1}, {"close-cancel", 1}, {"prepare-error", 1},
+			{"cancel", 0}, {"cancel-nil", 0}, {"business", 1}, {"close-error", 1}, {"close-cancel", 1}, {"typed-nil", 1}, {"prepare-error", 1},
 		} {
 			t.Run(sig.String()+"/"+tc.mode, func(t *testing.T) {
 				h := startHelper(t, tc.mode, "--config", helperConfig(t))

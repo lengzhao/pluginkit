@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -79,5 +80,44 @@ func TestRunFileErrors(t *testing.T) {
 	cancel()
 	if err = RunFile(ctx, missing, Options{}); !errors.Is(err, context.Canceled) || errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
+	}
+}
+
+func TestRunFileJSONUnicode(t *testing.T) {
+	f := newFixture()
+	f.run = func(n *testNode, _ context.Context) error {
+		if n.cfg.Name != "😀" || n.cfg.Value != 9007199254740993 {
+			t.Errorf("decoded config: %+v", n.cfg)
+		}
+		return nil
+	}
+	body := fmt.Sprintf(`{"main":{"use":%q,"config":{"name":"\ud83d\ude00","value":9007199254740993}}}`, f.kind)
+	if err := RunFile(context.Background(), writeConfig(t, body), Options{}); err != nil {
+		t.Fatal(err)
+	}
+}
+func TestRunFileJSONDuplicateDecodedKeys(t *testing.T) {
+	f := newFixture()
+	body := fmt.Sprintf(`{"main":{"use":%q,"config":{"name":"one","na\u006de":"two"}}}`, f.kind)
+	if err := RunFile(context.Background(), writeConfig(t, body), Options{}); err == nil {
+		t.Fatal("accepted decoded duplicate keys")
+	}
+	if len(f.snapshot()) != 0 {
+		t.Fatal(f.snapshot())
+	}
+}
+func TestRunFileSafeDiagnostics(t *testing.T) {
+	f := newFixture()
+	body := fmt.Sprintf("main: {use: %s, config: {name: !!int SAMPLE_VALUE}}", f.kind)
+	err := RunFile(context.Background(), writeConfig(t, body), Options{})
+	if err == nil {
+		t.Fatal("accepted invalid explicit tag")
+	}
+	if strings.Contains(err.Error(), "SAMPLE_VALUE") {
+		t.Fatal("configuration value leaked in public diagnostic")
+	}
+	cause := errors.Unwrap(err)
+	if cause == nil || !strings.Contains(cause.Error(), "SAMPLE_VALUE") {
+		t.Fatal("underlying diagnostic not preserved")
 	}
 }

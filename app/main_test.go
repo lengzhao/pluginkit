@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lengzhao/pluginkit"
+	"github.com/lengzhao/pluginkit/build"
 )
 
 func TestCLIArguments(t *testing.T) {
@@ -98,6 +99,9 @@ func TestMainHelper(t *testing.T) {
 			return context.Canceled
 		}
 		err := wait(ctx, mode == "run-sticky")
+		if mode == "typed-nil" {
+			return (*build.Error)(nil)
+		}
 		if mode == "cancel-nil" {
 			return nil
 		}
@@ -135,5 +139,17 @@ func TestCLIHelpWithoutConfig(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(".", "config.yaml")); !os.IsNotExist(err) {
 		t.Fatal(err)
+	}
+}
+
+func TestCLIParseDiagnosticSafe(t *testing.T) {
+	f := newFixture()
+	path := writeConfig(t, fmt.Sprintf("main: {use: %s, config: {name: !!int SAMPLE_VALUE}}", f.kind))
+	var out, errout bytes.Buffer
+	if code := runCLI([]string{"--config", path}, &out, &errout); code != 1 {
+		t.Fatalf("exit %d", code)
+	}
+	if strings.Contains(errout.String(), "SAMPLE_VALUE") {
+		t.Fatal("configuration value leaked to stderr")
 	}
 }

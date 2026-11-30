@@ -36,12 +36,22 @@ func Run(ctx context.Context, graph map[string]any, opts Options) (err error) {
 			err = errors.Join(err, &phaseError{phase: "close", err: closeErr})
 		}
 	}()
-	err = runtime.Use(runCtx, func(root pluginkit.Runnable) error { return root.Run(runCtx) })
+	var failureContext error
+	called := false
+	err = runtime.Use(runCtx, func(root pluginkit.Runnable) error {
+		called = true
+		runErr := root.Run(runCtx)
+		failureContext = runCtx.Err()
+		return runErr
+	})
+	if !called {
+		failureContext = runCtx.Err()
+	}
 	if err == nil {
-		err = runCtx.Err()
+		err = failureContext
 	}
 	if err != nil {
-		err = &phaseError{phase: "run", err: err}
+		err = &phaseError{phase: "run", err: err, contextErr: failureContext}
 	}
 	return err
 }

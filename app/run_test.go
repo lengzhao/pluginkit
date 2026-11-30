@@ -299,7 +299,7 @@ func TestOnlyCancellation(t *testing.T) {
 		{"nil", nil, false}, {"cancel", context.Canceled, true}, {"wrapped", fmt.Errorf("root: %w", context.Canceled), true},
 		{"joined", errors.Join(context.Canceled, context.Canceled), true}, {"mixed", errors.Join(context.Canceled, errBusiness), false},
 		{"close", &build.Error{Stage: build.StageClose, Err: context.Canceled}, false}, {"validate", &build.Error{Stage: build.StageValidate, Err: context.Canceled}, false},
-		{"prepare", &build.Error{Stage: build.StagePrepare, Err: context.Canceled}, true},
+		{"prepare without context provenance", &build.Error{Stage: build.StagePrepare, Err: context.Canceled}, false},
 		{"phase close", &phaseError{phase: "close", err: context.Canceled}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -307,5 +307,36 @@ func TestOnlyCancellation(t *testing.T) {
 				t.Fatalf("got %v want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// A late cancellation must not retroactively turn an earlier business failure
+// into a graceful signal exit. Close models the interval after that failure.
+func TestRunLateCancellation(t *testing.T) {
+	for _, stage := range []string{"run", "prepare"} {
+		t.Run(stage, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			f := newFixture()
+			if stage == "run" {
+				f.run = func(*testNode, context.Context) error { return context.Canceled }
+			} else {
+				f.prepare = func(*testNode, context.Context) error { return context.Canceled }
+			}
+			f.close = func(*testNode, context.Context) error { cancel(); return nil }
+			err := Run(ctx, map[string]any{"main": f.def("root")}, Options{})
+			if !errors.Is(err, context.Canceled) {
+				t.Fatal("lost original failure", err)
+			}
+			if onlyCancellation(err) {
+				t.Fatal("late cancellation hid independent failure", err)
+			}
+		})
+	}
+}
+func TestOnlyCancellationTypedNil(t *testing.T) {
+	var err *build.Error
+	if onlyCancellation(err) {
+		t.Fatal("typed nil accepted as cancellation")
 	}
 }

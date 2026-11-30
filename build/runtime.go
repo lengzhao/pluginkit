@@ -364,7 +364,7 @@ func stageManagedGraph[T any](ctx context.Context, p *plan, configs map[string]a
 		}
 		if prep, ok := value.(pluginkit.Preparer); ok {
 			if err := prep.Prepare(ctx); err != nil {
-				return fail(i, assembleErr(n.field, n.use.Use, n.use.ID, StagePrepare, err))
+				return fail(i, assembleErr(n.field, n.use.Use, n.use.ID, StagePrepare, &prepareFailure{err: err, contextErr: ctx.Err()}))
 			}
 		}
 	}

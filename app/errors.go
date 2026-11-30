@@ -8,11 +8,17 @@ import (
 )
 
 type phaseError struct {
-	phase string
-	err   error
+	phase      string
+	err        error
+	contextErr error
 }
 
-func (e *phaseError) Error() string { return fmt.Sprintf("pluginkit app %s: %v", e.phase, e.err) }
+func (e *phaseError) Error() string {
+	if e.phase == "parse" {
+		return "pluginkit app parse: invalid configuration; expected one object document with unique string keys"
+	}
+	return fmt.Sprintf("pluginkit app %s: %v", e.phase, e.err)
+}
 func (e *phaseError) Unwrap() error { return e.err }
 
 // Inspect every branch: errors.Is alone would hide business/cleanup errors in
@@ -22,12 +28,12 @@ func onlyCancellation(err error) bool {
 		return false
 	}
 	if e, ok := err.(*phaseError); ok {
-		if e.phase != "open" && e.phase != "run" {
+		if e == nil || (e.phase != "open" && e.phase != "run") || (e.phase == "run" && e.contextErr != context.Canceled) {
 			return false
 		}
 	}
 	if e, ok := err.(*build.Error); ok {
-		if e.Stage != build.StagePrepare {
+		if e == nil || e.Stage != build.StagePrepare || e.ContextError() != context.Canceled {
 			return false
 		}
 	}

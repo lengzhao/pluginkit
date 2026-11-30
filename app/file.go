@@ -1,7 +1,9 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -26,12 +28,18 @@ func RunFile(ctx context.Context, path string, opts Options) error {
 	return Run(ctx, graph, opts)
 }
 func loadGraph(path string) (map[string]any, error) {
-	f, err := os.Open(path)
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, &phaseError{phase: "load", err: err}
 	}
-	defer f.Close()
-	decoder := yaml.NewDecoder(f)
+	if json.Valid(raw) {
+		graph, err := decodeJSONGraph(raw)
+		if err != nil {
+			return nil, &phaseError{phase: "parse", err: err}
+		}
+		return graph, nil
+	}
+	decoder := yaml.NewDecoder(bytes.NewReader(raw))
 	var doc yaml.Node
 	if err := decoder.Decode(&doc); err != nil {
 		return nil, &phaseError{phase: "parse", err: err}
@@ -82,4 +90,63 @@ func validateYAML(n *yaml.Node, seen map[*yaml.Node]bool) error {
 		}
 	}
 	return nil
+}
+
+// Standard JSON decoding supports surrogate-pair escapes that yaml.v3 rejects.
+// Tokens preserve duplicate keys until validation and UseNumber preserves ints.
+func decodeJSONGraph(raw []byte) (map[string]any, error) {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	value, err := readJSONValue(decoder)
+	if err != nil {
+		return nil, err
+	}
+	graph, ok := value.(map[string]any)
+	if !ok {
+		return nil, errors.New("configuration must be an object")
+	}
+	return graph, nil
+}
+func readJSONValue(decoder *json.Decoder) (any, error) {
+	token, err := decoder.Token()
+	if err != nil {
+		return nil, err
+	}
+	switch token {
+	case json.Delim('{'):
+		object := map[string]any{}
+		for decoder.More() {
+			keyToken, err := decoder.Token()
+			if err != nil {
+				return nil, err
+			}
+			key, ok := keyToken.(string)
+			if !ok {
+				return nil, errors.New("configuration keys must be strings")
+			}
+			if _, exists := object[key]; exists {
+				return nil, errors.New("duplicate configuration key")
+			}
+			value, err := readJSONValue(decoder)
+			if err != nil {
+				return nil, err
+			}
+			object[key] = value
+		}
+		_, err := decoder.Token()
+		return object, err
+	case json.Delim('['):
+		array := []any{}
+		for decoder.More() {
+			value, err := readJSONValue(decoder)
+			if err != nil {
+				return nil, err
+			}
+			array = append(array, value)
+		}
+		_, err := decoder.Token()
+		return array, err
+	default:
+		return token, nil
+	}
 }

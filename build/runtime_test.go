@@ -3,6 +3,7 @@ package build_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -735,3 +736,22 @@ func TestManagedCancelAndCleanupError(t *testing.T) {
 		t.Fatalf("lost cleanup cancellation: %v", err)
 	}
 }
+
+type contextFailureNode struct{ cancel context.CancelFunc }
+
+func (n *contextFailureNode) Prepare(ctx context.Context) error { n.cancel(); return ctx.Err() }
+func (n *contextFailureNode) Close(context.Context) error       { return nil }
+func TestManagedPrepareContextError(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// Keep this kind independent of repeated test runs in the same process.
+	kind := fmt.Sprintf("test/prepare-context/%d", contextKindID.Add(1))
+	pluginkit.Register(kind, func() (*contextFailureNode, error) { return &contextFailureNode{cancel: cancel}, nil })
+	_, err := build.Open[any](ctx, map[string]any{"main": map[string]any{"use": kind}}, "main")
+	var e *build.Error
+	if !errors.As(err, &e) || e.ContextError() != context.Canceled {
+		t.Fatalf("missing originating context: %v", err)
+	}
+}
+
+var contextKindID atomic.Int64
