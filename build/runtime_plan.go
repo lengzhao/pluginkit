@@ -1,7 +1,6 @@
 package build
 
 import (
-	"encoding/json"
 	"reflect"
 
 	"github.com/lengzhao/pluginkit/config"
@@ -45,7 +44,7 @@ func runtimeChanges[T any](old *managedGraph[T], p *plan, configs map[string]any
 		prev := oldNodes[n.use.ID]
 		dirty := prev == nil
 		if prev != nil {
-			dirty = prev.use.Use != n.use.Use || !reflect.DeepEqual(old.configs[n.use.ID], configs[n.use.ID]) || !sameJSON(prev.use.Deps, n.use.Deps)
+			dirty = prev.use.Use != n.use.Use || !reflect.DeepEqual(old.configs[n.use.ID], configs[n.use.ID]) || !sameDependencies(prev.use.Deps, n.use.Deps)
 		}
 		ids, _ := collectDepIDs(n.use.Deps)
 		for _, id := range ids {
@@ -71,9 +70,4 @@ func runtimeChanges[T any](old *managedGraph[T], p *plan, configs map[string]any
 		}
 	}
 	return borrowed, report
-}
-func sameJSON(a, b any) bool {
-	x, e1 := json.Marshal(a)
-	y, e2 := json.Marshal(b)
-	return e1 == nil && e2 == nil && string(x) == string(y)
 }
