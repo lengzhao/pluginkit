@@ -1,16 +1,11 @@
 package build
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 	"sync"
-	"time"
 
-	"github.com/lengzhao/pluginkit"
 	"github.com/lengzhao/pluginkit/config"
 )
 
@@ -53,15 +48,11 @@ var (
 	ErrInactiveInstance = errors.New("pluginkit instance is not in the active root graph")
 )
 
-type managedRecord struct {
-	id    string
-	use   string
-	value any
-}
 type managedGraph[T any] struct {
 	root    T
 	plan    *plan
 	records map[string]*managedRecord
+	owner   *recordOwner
 	configs map[string]any // separate typed, defaulted snapshots; never given to New
 }
 
@@ -100,11 +91,11 @@ func Open[T any](ctx context.Context, graph map[string]any, rootID string) (*Run
 	if err != nil {
 		return nil, err
 	}
-	next, _, created, err := stageManagedGraph[T](ctx, p, configs, nil)
-	if err != nil {
-		_, cleanup := closeRecords(created)
-		return nil, errors.Join(err, cleanup)
+	stage, failure := stageRoot[T](ctx, p, nil, nil)
+	if failure != nil {
+		return nil, (operationOutcome{primary: failure, cleanup: stage.owned.close()}).legacyError()
 	}
+	next := &managedGraph[T]{root: stage.root, plan: p, records: stage.records, configs: configs, owner: stage.owned}
 	return &Runtime[T]{rootID: rootID, definitions: defs, current: next}, nil
 }
 
@@ -224,45 +215,37 @@ func (r *Runtime[T]) updateLocked(ctx context.Context, defs map[string]config.Pl
 	if err != nil {
 		return UpdateReport{}, err
 	}
-	next, report, created, err := stageManagedGraph(ctx, p, configs, r.current)
-	if err != nil {
-		var cleanupErr error
-		report.CleanupErrors, cleanupErr = closeRecords(created)
-		return report, errors.Join(err, cleanupErr)
+	borrowed, report := runtimeChanges(r.current, p, configs)
+	stage, failure := stageRoot[T](ctx, p, borrowed, orderedRecords(r.current.plan, r.current.records))
+	if failure != nil {
+		report.Failure = &InstanceError{ID: failure.meta.id, Err: failure.legacyError()}
+		cleanup := stage.owned.close()
+		report.CleanupErrors = cleanupInstances(cleanup)
+		return report, (operationOutcome{primary: failure, cleanup: cleanup}).legacyError()
 	}
-	// With a fixed root, removing a reachable node necessarily changes a
-	// surviving consumer, so every active graph change creates a new record.
-	if len(created) == 0 {
+	if len(stage.owned.records) == 0 {
 		if err := ctx.Err(); err != nil {
 			return report, err
 		}
 		r.definitions = defs
 		return report, nil
 	}
-	// Writer intent prevents new Use callbacks from entering while old ones drain.
 	r.gate.Lock()
 	if err := ctx.Err(); err != nil {
 		r.gate.Unlock()
-		var cleanupErr error
-		report.CleanupErrors, cleanupErr = closeRecords(created)
-		return report, errors.Join(err, cleanupErr)
+		f := captureFailure(failureMeta{}, err, ctx.Err(), roleContext)
+		cleanup := stage.owned.close()
+		report.CleanupErrors = cleanupInstances(cleanup)
+		return report, (operationOutcome{primary: &f, cleanup: cleanup}).legacyError()
 	}
-	old := r.current
-	r.current = next
+	active, retired := partitionOwnership(r.current.owner, stage.owned, orderedRecords(p, stage.records))
+	r.current = &managedGraph[T]{root: stage.root, plan: p, records: stage.records, configs: configs, owner: active}
 	r.definitions = defs
 	report.Committed = true
 	r.gate.Unlock()
-	// New business calls proceed while old owned resources are released. The
-	// operation mutex keeps the next update/Close from racing this cleanup.
-	var retired []*managedRecord
-	for _, n := range old.plan.steps {
-		record := old.records[n.use.ID]
-		if record != next.records[n.use.ID] {
-			retired = append(retired, record)
-		}
-	}
-	report.CleanupErrors, err = closeRecords(retired)
-	return report, err
+	cleanup := retired.close()
+	report.CleanupErrors = cleanupInstances(cleanup)
+	return report, (operationOutcome{cleanup: cleanup}).legacyError()
 }
 
 // Close waits for Use callbacks, rejects future operations, and closes the current
@@ -282,251 +265,6 @@ func (r *Runtime[T]) Close() error {
 	graph := r.current
 	r.current = nil
 	r.gate.Unlock()
-	records := make([]*managedRecord, 0, len(graph.plan.steps))
-	for _, n := range graph.plan.steps {
-		records = append(records, graph.records[n.use.ID])
-	}
-	_, r.closeErr = closeRecords(records)
+	r.closeErr = (operationOutcome{cleanup: graph.owner.close()}).legacyError()
 	return r.closeErr
-}
-
-// stageManagedGraph constructs only changed nodes and their consumers. The
-// dependency-first order lets invalidation propagate without a separate reverse
-// graph: any rebuilt dependency causes its consumer to rebuild.
-func stageManagedGraph[T any](ctx context.Context, p *plan, configs map[string]any, old *managedGraph[T]) (*managedGraph[T], UpdateReport, []*managedRecord, error) {
-	// Prepared constructor arguments are staging-only data, including nodes whose
-	// existing instances are reused. Never retain constructor-owned work buffers.
-	defer func() {
-		for _, n := range p.steps {
-			n.preparedConfig = reflect.Value{}
-		}
-	}()
-
-	next := &managedGraph[T]{plan: p, records: map[string]*managedRecord{}, configs: configs}
-	oldNodes := map[string]*node{}
-	if old != nil {
-		for _, n := range old.plan.steps {
-			oldNodes[n.use.ID] = n
-		}
-	}
-	rebuild := map[string]bool{}
-	report := UpdateReport{}
-	for _, n := range p.steps {
-		prev := oldNodes[n.use.ID]
-		dirty := prev == nil
-		if prev != nil {
-			dirty = prev.use.Use != n.use.Use || !reflect.DeepEqual(old.configs[n.use.ID], configs[n.use.ID]) || !sameJSON(prev.use.Deps, n.use.Deps)
-		}
-		ids, _ := collectDepIDs(n.use.Deps)
-		for _, id := range ids {
-			dirty = dirty || rebuild[id]
-		}
-		rebuild[n.use.ID] = dirty
-		action := Unchanged
-		if dirty {
-			action = Rebuilt
-			if prev == nil {
-				action = Added
-			}
-		}
-		report.Changes = append(report.Changes, InstanceChange{ID: n.use.ID, Action: action})
-	}
-	if old != nil {
-		for _, n := range old.plan.steps {
-			if _, exists := configs[n.use.ID]; !exists {
-				report.Changes = append(report.Changes, InstanceChange{ID: n.use.ID, Action: Removed})
-			}
-		}
-	}
-	values := map[string]any{}
-	var created []*managedRecord
-	fail := func(index int, err error) (*managedGraph[T], UpdateReport, []*managedRecord, error) {
-		report.Failure = &InstanceError{ID: p.steps[index].use.ID, Err: err}
-		return nil, report, created, err
-	}
-	for i, n := range p.steps {
-		if err := ctx.Err(); err != nil {
-			return fail(i, err)
-		}
-		if !rebuild[n.use.ID] {
-			record := old.records[n.use.ID]
-			next.records[n.use.ID] = record
-			values[n.use.ID] = record.value
-			continue
-		}
-		value, err := construct(n, values)
-		if err != nil {
-			return fail(i, err)
-		}
-		// Reject obvious singleton aliases without closing an already owned live value.
-		if old != nil {
-			for _, record := range old.records {
-				if sameObject(value, record.value) {
-					return fail(i, fmt.Errorf("candidate %q aliases a live instance", n.use.ID))
-				}
-			}
-		}
-		for _, record := range created {
-			if sameObject(value, record.value) {
-				return fail(i, fmt.Errorf("candidate %q aliases another candidate", n.use.ID))
-			}
-		}
-		record := &managedRecord{id: n.use.ID, use: n.use.Use, value: value}
-		created = append(created, record)
-		next.records[n.use.ID] = record
-		values[n.use.ID] = value
-		if isNil(value) {
-			return fail(i, fmt.Errorf("candidate %q is nil", n.use.ID))
-		}
-		if n.want != nil {
-			if err := checkRuntimeType(n.want, value, n.use); err != nil {
-				return fail(i, err)
-			}
-		}
-		if prep, ok := value.(pluginkit.Preparer); ok {
-			if err := prep.Prepare(ctx); err != nil {
-				return fail(i, assembleErr(n.field, n.use.Use, n.use.ID, StagePrepare, &prepareFailure{err: err, contextErr: ctx.Err()}))
-			}
-		}
-	}
-	if err := ctx.Err(); err != nil {
-		return fail(len(p.steps)-1, err)
-	}
-	root, ok := values[p.steps[len(p.steps)-1].use.ID].(T)
-	// The root is the final node for a single-root reachable DAG.
-	if !ok {
-		return fail(len(p.steps)-1, errors.New("managed root has incompatible runtime type"))
-	}
-	next.root = root
-	return next, report, created, nil
-}
-
-func prepareManagedPlan[T any](rootID string, defs map[string]config.PluginUse) (*plan, map[string]any, error) {
-	p, err := compileRootPlan(rootID, reflect.TypeOf((*T)(nil)).Elem(), defs)
-	if err != nil {
-		return nil, nil, err
-	}
-	configs := map[string]any{}
-	byID := map[string]*node{}
-	for _, n := range p.steps {
-		byID[n.use.ID] = n
-	}
-	for _, n := range p.steps {
-		if n.spec.ConfigType != nil {
-			v, err := prepareConfig(n)
-			if err != nil {
-				return nil, nil, err
-			}
-			if snapshot, ok := snapshotConfig(v); ok {
-				configs[n.use.ID] = snapshot.Interface()
-				n.preparedConfig = v
-			} else {
-				// Preserve legacy preparation for configs whose private/opaque state
-				// cannot be copied safely. Constructors never receive the snapshot.
-				configs[n.use.ID] = v.Interface()
-			}
-		} else {
-			if len(n.use.Config) > 0 {
-				return nil, nil, fmt.Errorf("instance %q does not take config", n.use.ID)
-			}
-			configs[n.use.ID] = nil
-		}
-		if n.spec.DepsType == nil {
-			if len(n.use.Deps) > 0 {
-				return nil, nil, fmt.Errorf("instance %q does not take deps", n.use.ID)
-			}
-			continue
-		}
-		typ := n.spec.DepsType
-		if typ.Kind() == reflect.Pointer {
-			typ = typ.Elem()
-		}
-		_, fields, err := inspectTarget(reflect.New(typ).Interface())
-		if err != nil {
-			return nil, nil, err
-		}
-		seen := map[string]bool{}
-		for _, f := range fields {
-			seen[f.jsonName] = true
-			raw, ok := n.use.Deps[f.jsonName]
-			if !ok {
-				if f.optional {
-					continue
-				}
-				return nil, nil, fmt.Errorf("instance %q missing dep %q", n.use.ID, f.jsonName)
-			}
-			ids, err := depValues(raw)
-			if err != nil {
-				return nil, nil, err
-			}
-			if !f.slice && len(ids) != 1 {
-				return nil, nil, fmt.Errorf("dep %q needs exactly one instance", f.jsonName)
-			}
-			for _, id := range ids {
-				dep := byID[id]
-				if dep == nil {
-					return nil, nil, fmt.Errorf("unknown dependency %q", id)
-				}
-				if err := staticTypeCheck(f.elemType, dep.spec.ReturnType, dep.use); err != nil {
-					return nil, nil, err
-				}
-			}
-		}
-		for key := range n.use.Deps {
-			if !seen[key] {
-				return nil, nil, fmt.Errorf("instance %q has unknown dep %q", n.use.ID, key)
-			}
-		}
-	}
-	return p, configs, nil
-}
-
-// closeRecords accepts construction order and closes in reverse. Every record is
-// owned by exactly one active/candidate graph here; reused records are excluded.
-func closeRecords(records []*managedRecord) ([]InstanceError, error) {
-	owner := &recordOwner{records: records}
-	failures := owner.close()
-	return cleanupInstances(failures), (operationOutcome{cleanup: failures}).legacyError()
-}
-func closeRuntimeValue(value any) error {
-	if isNil(value) {
-		return nil
-	}
-	if c, ok := value.(pluginkit.Closer); ok {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		return c.Close(ctx)
-	}
-	return nil
-}
-func runtimeContext(ctx context.Context) context.Context {
-	if ctx == nil {
-		return context.Background()
-	}
-	return ctx
-}
-func sameObject(a, b any) bool {
-	if a == nil || b == nil {
-		return false
-	}
-	av, bv := reflect.ValueOf(a), reflect.ValueOf(b)
-	return av.Type() == bv.Type() && av.Kind() == reflect.Pointer && av.Type().Elem().Size() != 0 && av.Pointer() == bv.Pointer()
-}
-func sameJSON(a, b any) bool {
-	x, e1 := json.Marshal(a)
-	y, e2 := json.Marshal(b)
-	return e1 == nil && e2 == nil && string(x) == string(y)
-}
-func copyDefinitions(in map[string]config.PluginUse) (map[string]config.PluginUse, error) {
-	data, err := json.Marshal(in)
-	if err != nil {
-		return nil, err
-	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	var out map[string]config.PluginUse
-	if err := decoder.Decode(&out); err != nil {
-		return nil, err
-	}
-	return out, nil
 }

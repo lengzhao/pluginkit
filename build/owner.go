@@ -1,5 +1,11 @@
 package build
 
+import (
+	"context"
+	"github.com/lengzhao/pluginkit"
+	"time"
+)
+
 // recordOwner is a serially used resource scope. Borrowed records never enter
 // records. take transfers ownership; close records facts exactly once.
 type recordOwner struct {
@@ -83,4 +89,16 @@ func cleanupInstances(records []failureRecord) []InstanceError {
 		result = append(result, InstanceError{ID: f.meta.id, Err: f.cause})
 	}
 	return result
+}
+
+func closeRuntimeValue(value any) error {
+	if isNil(value) {
+		return nil
+	}
+	if c, ok := value.(pluginkit.Closer); ok {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return c.Close(ctx)
+	}
+	return nil
 }
