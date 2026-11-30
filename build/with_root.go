@@ -24,51 +24,34 @@ func WithRoot[T any](ctx context.Context, graph map[string]any, rootID string, u
 	if rootID == "" {
 		return failure(errors.New("root id is required"), nil, roleOrdinary)
 	}
-	ctx = runtimeContext(ctx)
-	scopeCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	if e := scopeCtx.Err(); e != nil {
-		return failure(e, e, roleContext)
-	}
-	defs, e := parseGraph(graph)
-	if e != nil {
-		return failure(e, scopeCtx.Err(), roleOrdinary)
-	}
-	defs, e = copyDefinitions(defs)
-	if e != nil {
-		return failure(e, scopeCtx.Err(), roleOrdinary)
-	}
-	p, e := prepareRootPlan[T](rootID, defs)
-	if e != nil {
-		if detail, ok := e.(*planFailure); ok {
-			f := captureFailure(detail.meta, detail.cause, scopeCtx.Err(), roleOrdinary)
-			return (operationOutcome{primary: &f}).operationError()
+	return runRootScope(ctx, meta, func(scopeCtx context.Context) (scopeStart[T], *failureRecord) {
+		fail := func(cause error) (scopeStart[T], *failureRecord) {
+			f := captureFailure(meta, cause, scopeCtx.Err(), roleOrdinary)
+			return scopeStart[T]{}, &f
 		}
-		return failure(e, scopeCtx.Err(), roleOrdinary)
-	}
-	stage, primary := stageRoot[T](scopeCtx, p, nil, nil)
-	if primary != nil {
-		// Preserve Open's initialization rollback order: cleanup before releasing
-		// the derived context. Classification was frozen before cleanup began.
-		return (operationOutcome{primary: primary, cleanup: stage.owned.close()}).operationError()
-	}
-	outcome := operationOutcome{}
-	defer func() { cancel(); outcome.cleanup = stage.owned.close(); err = outcome.operationError() }()
-	root := p.steps[len(p.steps)-1]
-	meta = failureMeta{stage: StageUse, field: rootID, id: rootID, use: root.use.Use, annotate: true}
-	if e := scopeCtx.Err(); e != nil {
-		f := captureFailure(meta, e, e, roleContext)
-		outcome.primary = &f
-		return nil
-	}
-	e = use(scopeCtx, stage.root)
-	observed := scopeCtx.Err()
-	if e == nil {
-		e = observed
-	}
-	if e != nil {
-		f := captureFailure(meta, e, observed, roleUse)
-		outcome.primary = &f
-	}
-	return nil
+		defs, e := parseGraph(graph)
+		if e != nil {
+			return fail(e)
+		}
+		defs, e = copyDefinitions(defs)
+		if e != nil {
+			return fail(e)
+		}
+		p, e := prepareRootPlan[T](rootID, defs)
+		if e != nil {
+			if detail, ok := e.(*planFailure); ok {
+				f := captureFailure(detail.meta, detail.cause, scopeCtx.Err(), roleOrdinary)
+				return scopeStart[T]{}, &f
+			}
+			return fail(e)
+		}
+		stage, primary := stageRoot[T](scopeCtx, p, nil, nil)
+		ready := scopeStart[T]{root: stage.root, owned: stage.owned}
+		if primary != nil {
+			return ready, primary
+		}
+		root := p.steps[len(p.steps)-1]
+		ready.useMeta = failureMeta{stage: StageUse, field: rootID, id: rootID, use: root.use.Use, annotate: true}
+		return ready, nil
+	}, use)
 }
