@@ -145,3 +145,44 @@ func TestProfileMainProcess(t *testing.T) {
 		t.Fatalf("exit=%v output=%q", err, out)
 	}
 }
+
+func TestHostProfileFrameworkHelpOnlyDescribesFramework(t *testing.T) {
+	var out bytes.Buffer
+	count := 0
+	p := HostProfile{Bootstrap: map[string]any{}, FrameworkPrefix: true, Finish: func(err error, _ io.Writer) int {
+		count++
+		if err != nil {
+			t.Fatal(err)
+		}
+		return 0
+	}}
+	if code := runHost(launch.Invocation{Args: []string{"--help"}, Out: &out}, p); code != 0 || count != 1 {
+		t.Fatal(code, count)
+	}
+	if !strings.Contains(out.String(), "--bootstrap") || strings.Contains(out.String(), "--config") || strings.Contains(out.String(), "--root") || strings.Contains(out.String(), "help [command]") {
+		t.Fatalf("invented application commands: %s", &out)
+	}
+}
+func TestHostProfilePrefixReplacesBootstrapAndPreservesRest(t *testing.T) {
+	var events []string
+	unused := registerStartupTest(t, func() (*profileLauncher, error) { t.Fatal("default profile graph constructed"); return nil, nil })
+	selected := registerStartupTest(t, func() (*profileLauncher, error) {
+		return &profileLauncher{events: &events, execute: func(_ context.Context, call launch.Invocation) error {
+			if !reflect.DeepEqual(call.Args, []string{"legacy", "--option"}) {
+				t.Fatal(call.Args)
+			}
+			return nil
+		}}, nil
+	})
+	path := writeConfig(t, fmt.Sprintf("bootstrap: {use: %s}\n", selected))
+	p := HostProfile{Bootstrap: map[string]any{"bootstrap": map[string]any{"use": unused}}, FrameworkPrefix: true, Finish: func(err error, _ io.Writer) int {
+		if err != nil {
+			t.Fatal(err)
+		}
+		events = append(events, "finish")
+		return 31
+	}}
+	if code := runHost(launch.Invocation{Args: []string{"--bootstrap", path, "legacy", "--option"}}, p); code != 31 || !reflect.DeepEqual(events, []string{"prepare", "execute", "close", "finish"}) {
+		t.Fatal(code, events)
+	}
+}

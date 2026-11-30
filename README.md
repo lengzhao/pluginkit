@@ -131,7 +131,7 @@ err := app.RunFile(ctx, "config.yaml", app.Options{RootID: "main"})
 
 `Run` / `RunFile` 拒绝 nil context；向调用方保留取消及聚合错误的 `errors.Is/As` 链。根执行错误会标明选中的实例 ID 和 kind。解析诊断显示文件和固定问题类别；能从配置节点或 JSON 偏移可靠取得时显示行列，不拼接可能含配置值的底层错误文本。原始错误仍可通过 `Unwrap` / `errors.Is/As` 获取。生命周期错误可通过 `*build.Error` 的 `StagePrepare` / `StageClose`、实例 ID 和 kind 诊断。
 
-插件仍须编译时 import 注册。启动器不会自动调用依赖的 `Run`、推断业务贡献接口或执行 `Collect/WireSetter`，也不提供热更新。服务并发和后置装配由入口插件或自定义宿主负责；`Main` 使用可组合 CLI 启动图，不透传业务参数。原入口示例见 `examples/main`。
+插件仍须编译时 import 注册。启动器不会自动调用依赖的 `Run`、推断业务贡献接口或执行 `Collect/WireSetter`，也不提供热更新。服务并发和后置装配由入口插件或自定义宿主负责；零参数 `Main()` 使用标准可组合 CLI 启动图；显式 HostProfile 可将参数原样交给应用 Launcher。原入口示例见 `examples/main`。
 
 ### 可组合的启动层
 
@@ -153,8 +153,8 @@ bootstrap 文件整体替换默认图，不自动发现/合并/递归；相对�
 启动图中的 Launcher/Command/Source 在构造与 Prepare 时只声明和校验，选中命令 Execute 后才加载配置或启动服务。
 Source 只返回字节快照，固定解码器严格检查业务配置；两张图分别拥有实例，子作用域先回收。
 
-宿主独占信号、标准流和退出码；插件不调用 os.Exit、不注册信号、不关闭借用流。
-成功/帮助和实际信号引发的纯取消为 0，参数用法错误为 2，初始化/业务/清理错误为 1；不会因为嵌套业务中含 UsageError 而误判为参数错误。
+零参数默认宿主独占信号、标准流和退出码；插件不调用 os.Exit、不注册信号、不关闭借用流。显式 HostProfile 可关闭框架信号策略，由应用启动插件管理信号；标准流仍是借用，进程退出仍归 Main。
+默认宿主下，成功/帮助和实际信号引发的纯取消为 0，参数用法错误为 2，初始化/业务/清理错误为 1；不会因为嵌套业务中含 UsageError 而误判为参数错误。自定义 profile 的终态映射由 Finish 显式提供。
 Manager 不带 --config 时打开空工作台；显式文件错误不回退为空，root 默认 main。
 编辑和导入不触发业务构造/运行、自动保存或热更新，现有程序化回调保持可用。
 初始文档错误显示配置源提供的可显示 Origin，并区分 YAML 解析、所选根和文档结构错误；`manager.ImportError` 的 Category 可供程序判定，原始错误仍在 Unwrap 链中，公开诊断不包含文档值。
@@ -377,7 +377,9 @@ app.Main(app.HostProfile{
 ```
 
 `Bootstrap` and `Finish` are required for a custom profile. The reporter owns the
-final diagnostic and exit-code policy; only `app.Main` exits the process. The
+final diagnostic and exit-code policy on normal return (including returned errors);
+startup panics propagate under the existing scope contract without calling the
+reporter. Only `app.Main` exits the process. The
 profile and its graph must not be mutated during execution. No business resources
 should be held by the reporter. Returning success for a cleanup failure is a
 reporter policy error: inspect the complete operation outcome, not only its primary.

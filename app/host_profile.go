@@ -14,8 +14,10 @@ import (
 // HostProfile configures an application-specific startup host. Bootstrap must
 // contain a Launcher at "bootstrap" and Finish must be non-nil. False policy
 // flags leave argument parsing and signal handling to application startup plugins.
-// Finish runs exactly once after bootstrap cleanup, reports the final diagnostic
+// On normal return (including errors), Finish runs once after bootstrap cleanup
+// and reports the final diagnostic
 // to stderr, and returns the process exit code. It must not hold business resources.
+// Finish is not called on panic; panic cleanup follows WithRoot's contract.
 // Callers must not mutate Bootstrap while the host is using it.
 type HostProfile struct {
 	Bootstrap        map[string]any
@@ -49,7 +51,7 @@ func runHost(call launch.Invocation, profiles ...HostProfile) int {
 			return profile.Finish(err, call.Err)
 		}
 		if help {
-			_, err = fmt.Fprintln(call.Out, basicUsage)
+			_, err = fmt.Fprintln(call.Out, "usage: app [--bootstrap path] [application arguments]\n       app --help")
 			return profile.Finish(err, call.Err)
 		}
 		call.Args = rest
