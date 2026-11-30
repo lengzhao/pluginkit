@@ -120,3 +120,18 @@ func TestRuntimeLegacyOutcomeCompatibility(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRuntimeReportedFailureRemainsInErrorChain(t *testing.T) {
+	kind := managedKind()
+	graph := map[string]any{"main": map[string]any{"use": kind}}
+	r, err := Open[*managedTestNode](context.Background(), graph, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	graph["main"].(map[string]any)["config"] = map[string]any{"bad": true}
+	report, err := r.Update(context.Background(), graph)
+	if report.Failure == nil || !errors.Is(err, report.Failure.Err) {
+		t.Fatalf("reported primary detached from returned chain: %+v %v", report, err)
+	}
+}

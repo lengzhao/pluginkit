@@ -24,11 +24,19 @@ type failureRecord struct {
 	meta              failureMeta
 	cause, contextErr error
 	cancelled         bool
+	annotated         error
 }
 
 func captureFailure(meta failureMeta, cause, contextErr error, role failureRole) failureRecord {
 	f := failureRecord{meta: meta, cause: cause, contextErr: contextErr}
 	f.cancelled = (role == roleContext || role == rolePrepare || role == roleUse) && contextErr == context.Canceled && cancellationCause(cause)
+	if meta.annotate {
+		wrapped := cause
+		if meta.stage == StagePrepare {
+			wrapped = &prepareFailure{err: cause, contextErr: contextErr}
+		}
+		f.annotated = assembleErr(meta.field, meta.use, meta.id, meta.stage, wrapped)
+	}
 	return f
 }
 
@@ -64,15 +72,14 @@ func cancellationCause(err error) bool {
 	}
 	return err == context.Canceled
 }
+
+// The annotation is a cached view derived once from the facts, so legacy
+// UpdateReport.Failure.Err remains the same error exposed by the returned chain.
 func (f failureRecord) legacyError() error {
-	if !f.meta.annotate {
-		return f.cause
+	if f.annotated != nil {
+		return f.annotated
 	}
-	cause := f.cause
-	if f.meta.stage == StagePrepare {
-		cause = &prepareFailure{err: cause, contextErr: f.contextErr}
-	}
-	return assembleErr(f.meta.field, f.meta.use, f.meta.id, f.meta.stage, cause)
+	return f.cause
 }
 func (f failureRecord) diagnosticError() error {
 	if f.meta.annotate {
