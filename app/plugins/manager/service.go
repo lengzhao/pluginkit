@@ -3,6 +3,7 @@ package manager
 import (
 	"context"
 	"errors"
+	"fmt"
 	editor "github.com/lengzhao/pluginkit/manager"
 	"net"
 	"net/http"
@@ -14,6 +15,7 @@ type serviceConfig struct {
 	Addr        string `json:"addr"`
 	InitialYAML []byte `json:"initialYAML"`
 	RootID      string `json:"rootID"`
+	Origin      string `json:"origin"`
 }
 type httpService interface {
 	Serve(net.Listener) error
@@ -44,10 +46,11 @@ func newService(cfg serviceConfig) (*service, error) {
 		var doc editor.Document
 		doc, err = editor.FromYAMLWithRoot(cfg.InitialYAML, cfg.RootID)
 		if err != nil {
-			return nil, &documentError{cause: err}
+			return nil, &documentError{cause: err, origin: cfg.Origin}
 		}
-		if err == nil {
-			handler, err = editor.NewWithDocument(editor.Options{}, doc)
+		handler, err = editor.NewWithDocument(editor.Options{}, doc)
+		if err != nil {
+			return nil, &documentError{cause: err, origin: cfg.Origin}
 		}
 	} else {
 		handler, err = editor.New(editor.Options{})
@@ -113,9 +116,20 @@ func (s *service) Close(context.Context) error {
 }
 
 // Keep parser values out of final process diagnostics; the original cause remains inspectable.
-type documentError struct{ cause error }
+type documentError struct {
+	cause  error
+	origin string
+}
 
 func (e *documentError) Error() string {
-	return "manager: invalid initial YAML document or selected root"
+	message := "invalid document structure"
+	var detail *editor.ImportError
+	if errors.As(e.cause, &detail) {
+		message = detail.Error()
+	}
+	if e.origin != "" {
+		return fmt.Sprintf("manager initial document: origin=%q: %s", e.origin, message)
+	}
+	return "manager initial document: " + message
 }
 func (e *documentError) Unwrap() error { return e.cause }

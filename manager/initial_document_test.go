@@ -2,6 +2,8 @@ package manager
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -13,7 +15,7 @@ import (
 func TestFromYAMLWithRoot(t *testing.T) {
 	raw := []byte("main: {use: missing, config: {n: 9007199254740993}}\nother: {use: missing}")
 	doc, err := FromYAMLWithRoot(raw, "main")
-	if err != nil || doc.RootID != "main" || len(doc.Shared) != 1 || doc.Plugin.Config["n"] != 9007199254740993 {
+	if err != nil || doc.RootID != "main" || len(doc.Shared) != 1 || fmt.Sprint(doc.Plugin.Config["n"]) != "9007199254740993" {
 		t.Fatalf("%+v %v", doc, err)
 	}
 	for _, root := range []string{"", "absent"} {
@@ -73,5 +75,20 @@ func TestInitialDocumentParserValueSnapshot(t *testing.T) {
 	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/bootstrap", nil))
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "9007199254740993") {
 		t.Fatal(rec.Code, rec.Body.String())
+	}
+}
+
+func TestImportErrorCategories(t *testing.T) {
+	for _, tc := range []struct{ data, root, category string }{
+		{"main: [", "main", "yaml"},
+		{"main: {use: missing}", "absent", "root"},
+		{"main: {use: missing}", "", "root"},
+		{"main: {config: {}}", "main", "structure"},
+	} {
+		_, err := FromYAMLWithRoot([]byte(tc.data), tc.root)
+		var detail *ImportError
+		if !errors.As(err, &detail) || detail.Category != tc.category || errors.Unwrap(detail) == nil {
+			t.Fatalf("category=%s err=%v", tc.category, err)
+		}
 	}
 }

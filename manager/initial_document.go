@@ -12,24 +12,24 @@ import (
 // Registry and configuration semantics remain editor diagnostics, not import errors.
 func FromYAMLWithRoot(data []byte, rootID string) (Document, error) {
 	if rootID == "" {
-		return Document{}, fmt.Errorf("rootId is required")
+		return Document{}, &ImportError{Category: "root", cause: fmt.Errorf("rootId is required")}
 	}
 	var raw map[string]any
 	if err := yaml.Unmarshal(data, &raw); err != nil {
-		return Document{}, err
+		return Document{}, &ImportError{Category: "yaml", cause: err}
 	}
 	_, ok := raw[rootID]
 	if !ok {
-		return Document{}, fmt.Errorf("selected root is missing")
+		return Document{}, &ImportError{Category: "root", cause: fmt.Errorf("selected root is missing")}
 	}
 	instances := make(map[string]PluginNode, len(raw))
 	for id, value := range raw {
 		if err := checkInitialRawNode(value); err != nil {
-			return Document{}, fmt.Errorf("instance %q: %w", id, err)
+			return Document{}, &ImportError{Category: "structure", cause: fmt.Errorf("instance %q: %w", id, err)}
 		}
 		node, err := parsePluginNode(value)
 		if err != nil {
-			return Document{}, err
+			return Document{}, &ImportError{Category: "structure", cause: err}
 		}
 		instances[id] = node
 	}

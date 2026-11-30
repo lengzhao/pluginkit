@@ -157,6 +157,7 @@ Source 只返回字节快照，固定解码器严格检查业务配置；两张�
 成功/帮助和实际信号引发的纯取消为 0，参数用法错误为 2，初始化/业务/清理错误为 1；不会因为嵌套业务中含 UsageError 而误判为参数错误。
 Manager 不带 --config 时打开空工作台；显式文件错误不回退为空，root 默认 main。
 编辑和导入不触发业务构造/运行、自动保存或热更新，现有程序化回调保持可用。
+初始文档错误显示配置源提供的可显示 Origin，并区分 YAML 解析、所选根和文档结构错误；`manager.ImportError` 的 Category 可供程序判定，原始错误仍在 Unwrap 链中，公开诊断不包含文档值。
 
 嵌入式宿主可用 `app/launch.Execute` 执行启动图，自行提供 context 和 `Invocation` 的 Args/In/Out/Err；协议见该包文档。
 仅 import `app` 或调用 `app.Run/RunFile` 不登记标准启动 kind；自定义宿主需要默认图时显式调用 `app/presets/standard.Register()` 和 `Graph()`。

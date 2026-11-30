@@ -70,6 +70,7 @@ func (c *command) Execute(ctx context.Context, call launch.Invocation) error {
 			return fmt.Errorf("load configuration: %w", err)
 		}
 		cfg["initialYAML"] = doc.Data
+		cfg["origin"] = doc.Origin
 		cfg["rootID"] = *root
 	}
 	graph := map[string]any{"manager": map[string]any{"use": ServiceKind, "config": cfg}}

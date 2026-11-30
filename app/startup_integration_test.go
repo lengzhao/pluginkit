@@ -3,7 +3,6 @@ package app
 import (
 	"bytes"
 	"context"
-	"github.com/lengzhao/pluginkit"
 	"github.com/lengzhao/pluginkit/app/configio"
 	"github.com/lengzhao/pluginkit/app/launch"
 	"github.com/lengzhao/pluginkit/app/presets/standard"
@@ -59,11 +58,14 @@ func TestStartupBinaryBoundaries(t *testing.T) {
 	}
 }
 
-type integrationSource struct{ events *[]string }
+type integrationSource struct {
+	events *[]string
+	data   string
+}
 
 func (s *integrationSource) Load(context.Context, string) (configio.Document, error) {
 	*s.events = append(*s.events, "load")
-	return configio.Document{Data: []byte("main: {use: test/startup-root}")}, nil
+	return configio.Document{Data: []byte(s.data)}, nil
 }
 func (s *integrationSource) Close(context.Context) error {
 	*s.events = append(*s.events, "source-close")
@@ -82,14 +84,16 @@ func (r *integrationRoot) Close(context.Context) error {
 }
 func TestStartupScopesCloseInsideOut(t *testing.T) {
 	events := []string{}
-	pluginkit.Register("test/startup-source", func() (*integrationSource, error) { return &integrationSource{&events}, nil })
-	pluginkit.Register("test/startup-root", func() (*integrationRoot, error) {
+	rootKind := registerStartupTest(t, func() (*integrationRoot, error) {
 		events = append(events, "new")
 		return &integrationRoot{&events}, nil
 	})
+	sourceKind := registerStartupTest(t, func() (*integrationSource, error) {
+		return &integrationSource{events: &events, data: "main: {use: " + rootKind + "}"}, nil
+	})
 	standard.Register()
 	graph := standard.Graph()
-	graph["files"] = map[string]any{"use": "test/startup-source"}
+	graph["files"] = map[string]any{"use": sourceKind}
 	if err := launch.Execute(context.Background(), graph, launch.Invocation{}); err != nil {
 		t.Fatal(err)
 	}

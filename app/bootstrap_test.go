@@ -53,7 +53,7 @@ type launchFixture struct {
 func (f *launchFixture) Execute(ctx context.Context, _ launch.Invocation) error { return f.use(ctx) }
 func (f *launchFixture) Close(context.Context) error                            { return f.closeErr }
 func TestLaunchExitCodes(t *testing.T) {
-	for i, tc := range []struct {
+	for _, tc := range []struct {
 		name     string
 		use      func(context.Context) error
 		closeErr error
@@ -69,8 +69,7 @@ func TestLaunchExitCodes(t *testing.T) {
 		{"self cancel", func(context.Context) error { return context.Canceled }, nil, true, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			kind := fmt.Sprintf("test/exit-bootstrap-%d", i)
-			pluginkit.Register(kind, func() (*launchFixture, error) { return &launchFixture{tc.use, tc.closeErr}, nil })
+			kind := registerStartupTest(t, func() (*launchFixture, error) { return &launchFixture{tc.use, tc.closeErr}, nil })
 			err := launch.Execute(context.Background(), map[string]any{"bootstrap": map[string]any{"use": kind}}, launch.Invocation{})
 			if got := launchExitCode(err, func() bool { return tc.signal }); got != tc.want {
 				t.Fatalf("%v: %d want %d", err, got, tc.want)
@@ -109,8 +108,8 @@ func TestLaunchCancellationAndInitializationClassification(t *testing.T) {
 	if got := launchExitCode(launch.Execute(deadline, nil, launch.Invocation{}), func() bool { return true }); got != 1 {
 		t.Fatal("deadline became graceful", got)
 	}
-	pluginkit.Register("test/launch-constructor-usage", func() (launch.Launcher, error) { return nil, &launch.UsageError{Reason: "constructor failure"} })
-	err = launch.Execute(context.Background(), map[string]any{"bootstrap": map[string]any{"use": "test/launch-constructor-usage"}}, launch.Invocation{})
+	kind := registerStartupTest(t, func() (launch.Launcher, error) { return nil, &launch.UsageError{Reason: "constructor failure"} })
+	err = launch.Execute(context.Background(), map[string]any{"bootstrap": map[string]any{"use": kind}}, launch.Invocation{})
 	if got := launchExitCode(err, func() bool { return false }); got != 1 {
 		t.Fatal(got, err)
 	}
@@ -123,12 +122,19 @@ func (s loadFailureSource) Load(context.Context, string) (configio.Document, err
 }
 func TestSourceFailureExitCode(t *testing.T) {
 	cause := &launch.UsageError{Reason: "source internal failure"}
-	pluginkit.Register("test/source-failure-exit", func() (loadFailureSource, error) { return loadFailureSource{cause}, nil })
+	kind := registerStartupTest(t, func() (loadFailureSource, error) { return loadFailureSource{cause}, nil })
 	standard.Register()
 	graph := standard.Graph()
-	graph["files"] = map[string]any{"use": "test/source-failure-exit"}
+	graph["files"] = map[string]any{"use": kind}
 	err := launch.Execute(context.Background(), graph, launch.Invocation{})
 	if got := launchExitCode(err, func() bool { return false }); got != 1 || !errors.Is(err, cause) {
 		t.Fatalf("code=%d err=%v", got, err)
 	}
+}
+
+func registerStartupTest(t *testing.T, constructor any) string {
+	t.Helper()
+	kind := fmt.Sprintf("test/startup/%s/%d", t.Name(), fixtureID.Add(1))
+	pluginkit.Register(kind, constructor)
+	return kind
 }

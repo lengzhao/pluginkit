@@ -3,10 +3,12 @@ package launch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/lengzhao/pluginkit"
 	"github.com/lengzhao/pluginkit/build"
 	"io"
 	"reflect"
+	"sync/atomic"
 	"testing"
 )
 
@@ -31,7 +33,7 @@ func (l *testLauncher) Execute(ctx context.Context, c Invocation) error {
 func TestExecuteScope(t *testing.T) {
 	events := []string{}
 	boom := errors.New("close failed")
-	pluginkit.Register("test/launch-scope", func() (*testLauncher, error) {
+	kind := registerTestLauncher(t, func() (*testLauncher, error) {
 		return &testLauncher{events: &events, closeErr: boom, execute: func(_ context.Context, c Invocation) error {
 			c.Args[0] = "changed"
 			if b, _ := io.ReadAll(c.In); len(b) != 0 {
@@ -42,7 +44,7 @@ func TestExecuteScope(t *testing.T) {
 		}}, nil
 	})
 	args := []string{"original"}
-	err := Execute(context.Background(), map[string]any{"bootstrap": map[string]any{"use": "test/launch-scope"}}, Invocation{Args: args})
+	err := Execute(context.Background(), map[string]any{"bootstrap": map[string]any{"use": kind}}, Invocation{Args: args})
 	var op *build.OperationError
 	if !errors.As(err, &op) || !errors.Is(err, boom) || !reflect.DeepEqual(events, []string{"prepare", "execute", "close"}) || args[0] != "original" {
 		t.Fatalf("%v %v %v", err, events, args)
@@ -55,7 +57,7 @@ func TestExecuteScope(t *testing.T) {
 	if Execute(nil, nil, Invocation{}) == nil {
 		t.Fatal("nil context accepted")
 	}
-	if Execute(context.Background(), map[string]any{"main": map[string]any{"use": "test/launch-scope"}}, Invocation{}) == nil {
+	if Execute(context.Background(), map[string]any{"main": map[string]any{"use": kind}}, Invocation{}) == nil {
 		t.Fatal("guessed root")
 	}
 }
@@ -74,7 +76,7 @@ func (s *borrowedStream) Close() error                { s.closed = true; return 
 func TestInvocationBorrowedResources(t *testing.T) {
 	stream := &borrowedStream{}
 	events := []string{}
-	pluginkit.Register("test/launch-borrow", func() (*testLauncher, error) {
+	kind := registerTestLauncher(t, func() (*testLauncher, error) {
 		return &testLauncher{events: &events, execute: func(_ context.Context, c Invocation) error {
 			_, _ = io.ReadAll(c.In)
 			_, _ = c.Out.Write([]byte("x"))
@@ -82,17 +84,26 @@ func TestInvocationBorrowedResources(t *testing.T) {
 			return nil
 		}}, nil
 	})
-	if err := Execute(context.Background(), map[string]any{"bootstrap": map[string]any{"use": "test/launch-borrow"}}, Invocation{In: stream, Out: stream, Err: stream}); err != nil || stream.closed {
+	if err := Execute(context.Background(), map[string]any{"bootstrap": map[string]any{"use": kind}}, Invocation{In: stream, Out: stream, Err: stream}); err != nil || stream.closed {
 		t.Fatalf("%v closed=%v", err, stream.closed)
 	}
 }
 
 func TestExecuteRejectsWrongRootAndTypedNil(t *testing.T) {
-	pluginkit.Register("test/launch-wrong", func() (int, error) { return 1, nil })
-	pluginkit.Register("test/launch-nil", func() (*testLauncher, error) { return nil, nil })
-	for _, kind := range []string{"test/launch-wrong", "test/launch-nil"} {
+	wrongKind := registerTestLauncher(t, func() (int, error) { return 1, nil })
+	nilKind := registerTestLauncher(t, func() (*testLauncher, error) { return nil, nil })
+	for _, kind := range []string{wrongKind, nilKind} {
 		if err := Execute(context.Background(), map[string]any{"bootstrap": map[string]any{"use": kind}}, Invocation{}); err == nil {
 			t.Fatal("invalid root accepted", kind)
 		}
 	}
+}
+
+var testKindID atomic.Uint64
+
+func registerTestLauncher(t *testing.T, constructor any) string {
+	t.Helper()
+	kind := fmt.Sprintf("test/launch/%s/%d", t.Name(), testKindID.Add(1))
+	pluginkit.Register(kind, constructor)
+	return kind
 }

@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"github.com/lengzhao/pluginkit"
 	"github.com/lengzhao/pluginkit/app/configio"
 	"github.com/lengzhao/pluginkit/app/launch"
+	"sync/atomic"
 	"testing"
 )
 
@@ -29,12 +31,13 @@ func (n *node) Close(context.Context) error { *n.closed = true; return nil }
 func TestRunCommand(t *testing.T) {
 	closed := false
 	constructed := 0
-	pluginkit.Register("test/run-command", func() (*node, error) { constructed++; return &node{&closed}, nil })
+	kind := fmt.Sprintf("test/run-command/%d", testKindID.Add(1))
+	pluginkit.Register(kind, func() (*node, error) { constructed++; return &node{&closed}, nil })
 	for _, tc := range []struct {
 		args       []string
 		root, path string
 	}{{nil, "main", "config.yaml"}, {[]string{"--config", "custom.yaml", "--root", "entry"}, "entry", "custom.yaml"}} {
-		s := &source{data: tc.root + ": {use: test/run-command}"}
+		s := &source{data: tc.root + ": {use: " + kind + "}"}
 		c, err := New(struct{}{}, Deps{Source: s})
 		if err != nil {
 			t.Fatal(err)
@@ -83,3 +86,5 @@ func TestSourceUsageErrorIsLoadFailure(t *testing.T) {
 		t.Fatalf("unqualified source failure: %v", err)
 	}
 }
+
+var testKindID atomic.Uint64

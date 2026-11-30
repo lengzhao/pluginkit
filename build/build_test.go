@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lengzhao/pluginkit"
@@ -102,9 +104,11 @@ type workflowPlugins struct {
 	Steps []Step `json:"steps"`
 }
 
+var testKindSequence atomic.Uint64
+
 func kind(t *testing.T, name string) string {
 	t.Helper()
-	return t.Name() + "/" + name
+	return fmt.Sprintf("%s/%s/%d", t.Name(), name, testKindSequence.Add(1))
 }
 
 func TestBuildAgent(t *testing.T) {

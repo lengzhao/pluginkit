@@ -6,27 +6,31 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/lengzhao/pluginkit"
 	"github.com/lengzhao/pluginkit/app/configio"
 	"github.com/lengzhao/pluginkit/app/launch"
+	editor "github.com/lengzhao/pluginkit/manager"
 	"io"
 	"net"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf16"
 )
 
 type source struct {
-	calls int
-	data  string
-	err   error
+	calls  int
+	data   string
+	origin string
+	err    error
 }
 
 func (s *source) Load(context.Context, string) (configio.Document, error) {
 	s.calls++
-	return configio.Document{Data: []byte(s.data)}, s.err
+	return configio.Document{Data: []byte(s.data), Origin: s.origin}, s.err
 }
 func TestManagerCommandInputs(t *testing.T) {
 	for _, tc := range []struct {
@@ -55,8 +59,9 @@ func TestManagerCommandInputs(t *testing.T) {
 
 func TestManagerCommandServesWithoutRunningBusiness(t *testing.T) {
 	constructed := 0
-	pluginkit.Register("test/manager-edit-only", func() (int, error) { constructed++; return 1, nil })
-	body := "selected: {use: test/manager-edit-only}\nother: {use: missing}"
+	kind := fmt.Sprintf("test/manager-edit-only/%d", testKindID.Add(1))
+	pluginkit.Register(kind, func() (int, error) { constructed++; return 1, nil })
+	body := "selected: {use: " + kind + "}\nother: {use: missing}"
 	encoded := []byte{0xff, 0xfe}
 	for _, r := range utf16.Encode([]rune(body)) {
 		encoded = binary.LittleEndian.AppendUint16(encoded, r)
@@ -138,3 +143,31 @@ func TestSourceUsageErrorIsLoadFailure(t *testing.T) {
 		t.Fatalf("unqualified source failure: %v", err)
 	}
 }
+
+func TestManagerDocumentDiagnostics(t *testing.T) {
+	for _, tc := range []struct{ name, data, category, message string }{
+		{"syntax", "main: [", "yaml", "invalid YAML"},
+		{"typed value", "main: {use: missing, config: {n: !!int SENSITIVE_VALUE}}", "yaml", "invalid YAML"},
+		{"root", "other: {use: missing}", "root", "selected root"},
+		{"structure", "main: {use: missing, config: scalar}", "structure", "document structure"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			origin := "memory://profiles/team.yaml"
+			s := &source{data: tc.data, origin: origin}
+			c, _ := New(Config{}, Deps{Source: s})
+			err := c.Execute(context.Background(), launch.Invocation{Args: []string{"--config", "request-path"}})
+			var detail *editor.ImportError
+			if !errors.As(err, &detail) || detail.Category != tc.category || !strings.Contains(err.Error(), origin) || !strings.Contains(err.Error(), tc.message) || strings.Contains(err.Error(), "SENSITIVE_VALUE") {
+				t.Fatalf("diagnostic: %v", err)
+			}
+			if tc.name == "typed value" {
+				cause := errors.Unwrap(detail)
+				if cause == nil || !errors.Is(err, cause) || !strings.Contains(cause.Error(), "SENSITIVE_VALUE") {
+					t.Fatal("original cause lost", err)
+				}
+			}
+		})
+	}
+}
+
+var testKindID atomic.Uint64
