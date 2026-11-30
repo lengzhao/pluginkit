@@ -39,7 +39,7 @@ func WithInstance[T any](
 - ID 必填；Use 是可为空的诊断标签，不要求注册，不触发 Lookup。
 - create 与已注册 New 一样不接收 context，负责纯构造；需要可取消启动动作放在 Prepare。nil create/use 和空 ID 在构造前以 StageResolve OperationError 拒绝。
 - nil ctx 沿用 build 的 Background 约定；预取消不调用 create。
-- 泛型保证根的声明类型；返回 nil/typed nil 仍在运行时以 StageTypeCheck 拒绝。
+- 泛型保证根的声明类型；返回 nil/typed nil（含 unsafe.Pointer）仍在运行时以 StageTypeCheck 拒绝，不接管空值。
 - create 成功后才取得唯一实例所有权，可选调用 Preparer；use 完成后回收可选 Closer。函数本身不自动调用 Runnable.Run。
 - create 返回 error 时不取得返回值所有权，即使同时返回非 nil 值也不 Close，和现有构造路径一致。工厂负责其失败时尚未交出的资源。
 - create 必须交出新建、独立拥有的实例，不交出借用实例。没有跨作用域的全局别名检测；该限制与独立 WithRoot 图相同。
@@ -54,7 +54,7 @@ WithRoot 保留图解析、配置快照、全图预检、依赖排序与多实�
 | 结果 | 规定 |
 | --- | --- |
 | 构造失败 | StageConstruct，保留 ID/Use/原始 cause；ordinary failure 不因晚取消变纯取消 |
-| nil 实例 | StageTypeCheck；沿用 nil 检查和资源登记顺序 |
+| nil 实例 | StageTypeCheck；在登记有效 owned 实例前拒绝空值；旧图路径的登记顺序不改 |
 | Prepare 失败 | 冻结返回时的 context 与阶段；先回滚 Close，再释放派生 context |
 | use 结束 | nil 结果也检查当时 scope ctx；StageUse 归因沿用当前规则 |
 | 正常退出 | 先取消运行 scope，再 Close；每个 owned 实例使用内核独立五秒清理 context |

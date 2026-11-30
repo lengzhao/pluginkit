@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/lengzhao/pluginkit"
+	"reflect"
 )
 
 // InstanceInfo labels diagnostics; Use need not name a registered plugin.
@@ -47,14 +48,22 @@ func WithInstance[T any](ctx context.Context, info InstanceInfo, create func() (
 		if err != nil {
 			return failure(StageConstruct, err, roleOrdinary)
 		}
-		ready.owned.add(&managedRecord{id: info.ID, use: info.Use, value: value})
-		if isNil(value) {
+		valueIsNil := isNil(value)
+		if !valueIsNil {
+			v := reflect.ValueOf(value)
+			valueIsNil = v.Kind() == reflect.UnsafePointer && v.IsZero()
+		}
+		if valueIsNil {
 			return failure(StageTypeCheck, fmt.Errorf("candidate %q is nil", info.ID), roleOrdinary)
 		}
+		ready.owned.add(&managedRecord{id: info.ID, use: info.Use, value: value})
 		if prep, ok := any(value).(pluginkit.Preparer); ok {
 			if err := prep.Prepare(scope); err != nil {
 				return failure(StagePrepare, err, rolePrepare)
 			}
+		}
+		if err := scope.Err(); err != nil {
+			return failure(StageResolve, err, roleContext)
 		}
 		ready.root = value
 		return ready, nil
