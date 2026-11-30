@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"github.com/lengzhao/pluginkit/app/configio"
 	"strings"
 
 	"github.com/lengzhao/pluginkit/build"
@@ -11,7 +12,7 @@ type phaseError struct {
 	phase      string
 	err        error
 	id, use    string
-	diagnostic *parseDiagnostic
+	diagnostic *configio.ParseError
 }
 
 func (e *phaseError) Error() string {
