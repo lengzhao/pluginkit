@@ -6,6 +6,8 @@ import "fmt"
 type Stage string
 
 const (
+	StagePrepare   Stage = "prepare"
+	StageClose     Stage = "close"
 	StageResolve   Stage = "resolve"
 	StageDecode    Stage = "decode"
 	StageValidate  Stage = "validate"
@@ -44,3 +46,25 @@ func (e *Error) Unwrap() error {
 func assembleErr(field, use, id string, stage Stage, err error) *Error {
 	return &Error{Field: field, Use: use, ID: id, Stage: stage, Err: err}
 }
+
+// ContextError reports the context state captured when Prepare returned an
+// error. Nil means the context was still active (or this is another stage).
+// Later cancellation during rollback does not change this snapshot.
+func (e *Error) ContextError() error {
+	if e == nil {
+		return nil
+	}
+	if failure, ok := e.Err.(*prepareFailure); ok {
+		return failure.contextErr
+	}
+	return nil
+}
+
+// Retain context provenance without changing the public Error struct layout.
+type prepareFailure struct {
+	err        error
+	contextErr error
+}
+
+func (e *prepareFailure) Error() string { return e.err.Error() }
+func (e *prepareFailure) Unwrap() error { return e.err }

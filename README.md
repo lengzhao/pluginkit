@@ -7,6 +7,7 @@ github.com/lengzhao/pluginkit          插件类型：Register / Lookup / Descri
 github.com/lengzhao/pluginkit/config   配置识别：PluginUse / Parse
 github.com/lengzhao/pluginkit/build    实例化：Build / BuildInto / Scaffold / GetByID / Collect
 github.com/lengzhao/pluginkit/manager  Web 配置管理 UI（可选）
+github.com/lengzhao/pluginkit/app      通用应用入口（可选）
 ```
 
 根包不读配置、不构造实例。`config` 不查注册表、不调用 `New`。`build` 不解释 `agent` / `workflow` / `etl` 等业务字段。
@@ -79,6 +80,58 @@ agent:
 内联实例未写 `id` 时按路径生成，例如 `workflow.steps[0]`。需要复用的实例放到顶层并用 id 引用。插件自己的 `config` 按 JSON 解到构造函数参数，未知字段会失败。
 
 `BuildInto` 仍可用于直接填充 target struct，但 workflow、agent、ETL 这类编排应优先建模为 root plugin，把引用和内联子插件放进插件 `Deps`。
+
+## 通用应用入口（可选）
+
+入口插件实现 `pluginkit.Runnable`，应用只需引入插件包并调用启动器：
+
+```go
+import (
+    "github.com/lengzhao/pluginkit/app"
+    _ "example.com/myapp/plugins"
+)
+
+func main() { app.Main() }
+```
+
+```go
+type Runnable interface {
+    Run(context.Context) error
+}
+```
+
+```yaml
+main:
+  use: application
+  deps:
+    server:
+      use: http-server
+      config:
+        addr: ":8080"
+```
+
+`main` 是普通根实例名；`app.Main` 默认加载当前目录的 `config.yaml`，执行 `main`，也可指定：
+
+```bash
+myapp --config settings.yaml --root application
+myapp --help
+go run ./examples/main --config examples/main/config.yaml
+```
+
+顶层键名就是实例 ID，顶层对象内的 `id` 不覆盖它。不猜测入口、不添加别名，不要求原有 `Build` / `BuildInto` 用户配置 `main`。配置文件支持一个 YAML 文档（含 JSON），支持指向字符串的别名键，并按解析后的键检查重复；拒绝空文档、重复键、非字符串键和额外文档；不做插值、合并或文件发现。
+
+启动器按依赖顺序构造与 `Prepare`，仅调用根的 `Run(ctx)`，返回后按逆序 `Close`，共享依赖只关闭一次。Unix 平台首次 SIGINT/SIGTERM 取消运行 context，其他平台仅监听 `os.Interrupt`。首次信号到达后，启动器释放自己的信号订阅；后续信号遵循操作系统及进程既有的信号处置。在通常的默认处置下，第二次信号可强制终止；继承的忽略状态或其他订阅者可能改变该行为，启动器不会重置它们。`Run` 必须响应取消、等待自己的业务 goroutine 退出并停止使用依赖后返回；不能依赖稍后的 `Close` 才让 `Run` 退出。`Prepare` 启动的后台任务由实例自己的 `Close` 停止，不能关闭借用的依赖。清理使用独立的逐实例五秒 context；这是协作期限，不保证强制截止。
+
+`Main` 成功或正常信号退出为 0，用法错误为 2，加载、构建、准备、执行或清理失败为 1。业务错误或清理错误与取消同时发生仍为失败。库入口不打印、不注册信号、不退出进程：
+
+```go
+err := app.RunFile(ctx, "config.yaml", app.Options{RootID: "main"})
+// 已有配置图时：app.Run(ctx, graph, app.Options{})
+```
+
+`Run` / `RunFile` 拒绝 nil context；向调用方保留取消及聚合错误的 `errors.Is/As` 链。根执行错误会标明选中的实例 ID 和 kind。生命周期错误可通过 `*build.Error` 的 `StagePrepare` / `StageClose`、实例 ID 和 kind 诊断。
+
+插件仍须编译时 import 注册。启动器不会自动调用依赖的 `Run`、推断业务贡献接口或执行 `Collect/WireSetter`，也不提供热更新。服务并发、CLI 分发和后置装配由入口插件或自定义宿主负责；需要自定义命令行时使用 `RunFile`，`Main` 不透传业务参数。示例见 `examples/main`。
 
 ## 按类型收集与后置装配
 
@@ -206,3 +259,24 @@ cd examples/commands && go run . compact
 
 go run ./examples/manager
 ```
+
+## 运行期重建（可选）
+
+`build.Open[T]` 创建受管理的运行图。宿主通过 `Runtime.Use` 使用当前根对象，
+通过 `Runtime.Update` 更新完整配置，或通过 `Runtime.UpdateInstance` 更新指定实例。
+变化的插件及其消费者会重建，未受影响的依赖继续复用；准备成功后等待当前调用结束，
+再统一发布新图。插件无需实现替换协议或代理，现有配置格式不变。
+
+```go
+runtime, err := build.Open[App](ctx, graph, "app")
+if err != nil { return err }
+defer runtime.Close()
+
+err = runtime.Use(ctx, func(app App) error {
+    return app.Handle(ctx, request)
+})
+report, err := runtime.Update(ctx, newGraph)
+```
+
+现有 `Build` / `BuildInto` 保持一次性装配行为。运行期重建不保留受影响实例的对象身份，
+不迁移内存状态或后台任务。详见 [运行期重建](docs/runtime-update.md) 和 `examples/rebuild`。
