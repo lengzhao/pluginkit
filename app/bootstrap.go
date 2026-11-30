@@ -45,7 +45,7 @@ func executeStartup(ctx context.Context, path string, call launch.Invocation) er
 	if ctx.Err() != nil {
 		return launch.Execute(ctx, nil, call)
 	}
-	graph := standard.Graph()
+	var graph map[string]any
 	if path != "" {
 		doc, err := configio.ReadFile(path)
 		if err != nil {
@@ -55,6 +55,8 @@ func executeStartup(ctx context.Context, path string, call launch.Invocation) er
 		if err != nil {
 			return err
 		}
+	} else {
+		graph = standard.Graph()
 	}
 	return launch.Execute(ctx, graph, call)
 }

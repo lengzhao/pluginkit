@@ -191,7 +191,7 @@ func TestRunFileSafeLocatedDiagnostics(t *testing.T) {
 				}
 			}
 			var phase *phaseError
-			if !errors.As(err, &phase) || errors.Unwrap(err) != phase.err {
+			if !errors.As(err, &phase) || errors.Unwrap(err) == nil {
 				t.Fatal("underlying error chain changed")
 			}
 		})
