@@ -40,6 +40,11 @@ func Execute(ctx context.Context, bootstrap map[string]any, call Invocation) err
 	if ctx == nil {
 		return errors.New("pluginkit launch: nil context")
 	}
+	call = normalizeInvocation(call)
+	return build.WithRoot[Launcher](ctx, bootstrap, "bootstrap", func(scope context.Context, root Launcher) error { return root.Execute(scope, call) })
+}
+
+func normalizeInvocation(call Invocation) Invocation {
 	call.Args = append([]string(nil), call.Args...)
 	if call.In == nil {
 		call.In = strings.NewReader("")
@@ -50,5 +55,5 @@ func Execute(ctx context.Context, bootstrap map[string]any, call Invocation) err
 	if call.Err == nil {
 		call.Err = io.Discard
 	}
-	return build.WithRoot[Launcher](ctx, bootstrap, "bootstrap", func(scope context.Context, root Launcher) error { return root.Execute(scope, call) })
+	return call
 }

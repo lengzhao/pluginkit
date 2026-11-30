@@ -8,6 +8,9 @@
 // the neutral app/launch protocols. Only Main registers the standard preset;
 // importing app or calling Run/RunFile does not register startup kinds.
 // The optional app/plugins/manager package must be explicitly imported and
-// configured in the command list. Main alone owns signals and process exit.
+// configured in the command list. Main owns process exit; the zero-profile host
+// owns signals. An explicit HostProfile can delegate signal and argument policy
+// to application startup plugins. launch.RunMain binds borrowed Invocation ports
+// to a real Runnable root graph through the optional InvocationReceiver.
 // It does not watch configuration, update graphs, or wire contributions.
 package app
