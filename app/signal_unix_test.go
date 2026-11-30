@@ -80,6 +80,8 @@ func TestMainExitCodes(t *testing.T) {
 	}{
 		{"success", []string{"--config", helperConfig(t)}, 0}, {"error", []string{"--config", helperConfig(t)}, 1},
 		{"self-cancel", []string{"--config", helperConfig(t)}, 1}, {"success", []string{"--wat"}, 2}, {"success", []string{"--help"}, 0},
+		{"pre-canceled", []string{"--config", "missing-pre-canceled.yaml"}, 0},
+		{"late-run", []string{"--config", helperConfig(t)}, 1}, {"late-prepare", []string{"--config", helperConfig(t)}, 1},
 	} {
 		t.Run(tc.mode+strings.Join(tc.args, ""), func(t *testing.T) { startHelper(t, tc.mode, tc.args...).wait(t, tc.want) })
 	}
@@ -90,7 +92,7 @@ func TestMainSignalExit(t *testing.T) {
 			mode string
 			want int
 		}{
-			{"cancel", 0}, {"cancel-nil", 0}, {"business", 1}, {"close-error", 1}, {"close-cancel", 1}, {"typed-nil", 1}, {"prepare-error", 1},
+			{"cancel", 0}, {"cancel-nil", 0}, {"business", 1}, {"close-error", 1}, {"close-cancel", 1}, {"typed-nil", 1}, {"prepare-error", 1}, {"nested-pure", 0}, {"nested-mixed", 1},
 		} {
 			t.Run(sig.String()+"/"+tc.mode, func(t *testing.T) {
 				h := startHelper(t, tc.mode, "--config", helperConfig(t))

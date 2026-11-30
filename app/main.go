@@ -40,8 +40,13 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, stop, received := notifyTermination(context.Background())
 	defer stop()
-	err := RunFile(ctx, *path, Options{RootID: *root})
-	if err == nil || (received() && onlyCancellation(err)) {
+	return runCommand(ctx, *path, Options{RootID: *root}, received, stderr)
+}
+
+func runCommand(ctx context.Context, path string, opts Options, received func() bool, stderr io.Writer) int {
+	err := RunFile(ctx, path, opts)
+	op := outerOperation(err)
+	if err == nil || (op != nil && received() && op.CancellationOnly()) {
 		return 0
 	}
 	fmt.Fprintln(stderr, err)
