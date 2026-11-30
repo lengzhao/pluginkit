@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"reflect"
 	"sync/atomic"
 	"testing"
@@ -271,4 +272,87 @@ func TestWithRootPanicCleanup(t *testing.T) {
 		}
 	}()
 	_ = WithRoot[*scopeNode](context.Background(), map[string]any{"main": f.def("root", "")}, "main", func(context.Context, *scopeNode) error { panic("scope panic") })
+}
+
+type nilScopeReporter struct{ value bool }
+
+func (e *nilScopeReporter) Error() string          { return "typed nil reporter" }
+func (e *nilScopeReporter) CancellationOnly() bool { return e.value }
+
+type nilTrueScopeReporter struct{}
+
+func (e *nilTrueScopeReporter) Error() string          { return "typed nil true reporter" }
+func (e *nilTrueScopeReporter) CancellationOnly() bool { return true }
+
+type nilScopeUnwrapper struct{ cause error }
+
+func (e *nilScopeUnwrapper) Error() string { return "typed nil unwrap" }
+func (e *nilScopeUnwrapper) Unwrap() error { return e.cause }
+
+type nilScopeMultiUnwrapper struct{ causes []error }
+
+func (e *nilScopeMultiUnwrapper) Error() string   { return "typed nil multi unwrap" }
+func (e *nilScopeMultiUnwrapper) Unwrap() []error { return e.causes }
+func TestWithRootTypedNilCauseDoesNotClassifyOrPanic(t *testing.T) {
+	var reporter *nilScopeReporter
+	var trueReporter *nilTrueScopeReporter
+	var single *nilScopeUnwrapper
+	var multi *nilScopeMultiUnwrapper
+	for _, cause := range []error{reporter, trueReporter, single, multi} {
+		t.Run(fmt.Sprintf("%T", cause), func(t *testing.T) {
+			f := newScopeFixture()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			op := getScopeOp(t, WithRoot[*scopeNode](ctx, map[string]any{"main": f.def("root", "")}, "main", func(context.Context, *scopeNode) error { cancel(); return cause }))
+			if op.CancellationOnly() {
+				t.Fatal("typed nil treated as cooperative cancellation")
+			}
+		})
+	}
+}
+func TestWithRootTypedNilFormatting(t *testing.T) {
+	for _, prepare := range []bool{false, true} {
+		t.Run(fmt.Sprint(prepare), func(t *testing.T) {
+			f := newScopeFixture()
+			var cause *os.PathError
+			if prepare {
+				f.prepare = func(*scopeNode, context.Context) error { return cause }
+			}
+			err := WithRoot[*scopeNode](context.Background(), map[string]any{"main": f.def("root", "")}, "main", func(context.Context, *scopeNode) error { return cause })
+			op := getScopeOp(t, err)
+			if op.Error() == "" || op.PrimaryError().Error() == "" {
+				t.Fatal("empty diagnostic")
+			}
+			var original *os.PathError
+			if !errors.As(err, &original) || original != nil || !errors.Is(err, cause) {
+				t.Fatal("original nil error lost")
+			}
+		})
+	}
+}
+func TestWithRootPrimaryIsInReturnedChain(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	op := getScopeOp(t, WithRoot[any](ctx, nil, "main", func(context.Context, any) error { return nil }))
+	if !errors.Is(op, op.PrimaryError()) {
+		t.Fatal("primary view not in operation chain")
+	}
+}
+func TestWithRootPreflightNamesFailingNode(t *testing.T) {
+	kind := fmt.Sprintf("test/no-config/%d", scopeIDs.Add(1))
+	pluginkit.Register(kind, func() (*scopeNode, error) { t.Fatal("constructed invalid graph"); return nil, nil })
+	f := newScopeFixture()
+	root := f.def("root", "")
+	root["deps"] = map[string]any{"children": []any{"dep"}}
+	graph := map[string]any{"main": root, "dep": map[string]any{"use": kind, "config": map[string]any{"unexpected": true}}}
+	op := getScopeOp(t, WithRoot[*scopeNode](context.Background(), graph, "main", func(context.Context, *scopeNode) error { t.Fatal("unexpected callback"); return nil }))
+	var detail *Error
+	if !errors.As(op.PrimaryError(), &detail) || detail.Stage != StageDecode || detail.ID != "dep" || detail.Use != kind {
+		t.Fatalf("wrong node metadata: %v", op)
+	}
+	_, legacy := Open[*scopeNode](context.Background(), graph, "main")
+	var legacyDetail *Error
+	if legacy == nil || errors.As(legacy, &legacyDetail) || legacy.Error() != `instance "dep" does not take config` {
+		t.Fatalf("legacy failure changed: %v", legacy)
+	}
 }

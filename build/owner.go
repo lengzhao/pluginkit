@@ -2,8 +2,9 @@ package build
 
 import (
 	"context"
-	"github.com/lengzhao/pluginkit"
 	"time"
+
+	"github.com/lengzhao/pluginkit"
 )
 
 // recordOwner is a serially used resource scope. Borrowed records never enter
@@ -47,7 +48,12 @@ func (o *recordOwner) close() []failureRecord {
 // Partition only record identities. All next records must come from one source,
 // all candidate records must be adopted, and next order must be dependency-first.
 // It performs no plugin calls; violations are internal programming errors.
-func partitionOwnership(old, candidate *recordOwner, nextOrder []*managedRecord) (active, retired *recordOwner) {
+type ownershipTransfer struct{ old, candidate, active, retired *recordOwner }
+
+func partitionOwnership(old, candidate *recordOwner, nextOrder []*managedRecord) ownershipTransfer {
+	if old == candidate || old.done || candidate.done {
+		panic("pluginkit: inactive ownership source")
+	}
 	available := make(map[*managedRecord]bool, len(old.records)+len(candidate.records))
 	for _, r := range old.records {
 		if available[r] {
@@ -73,16 +79,30 @@ func partitionOwnership(old, candidate *recordOwner, nextOrder []*managedRecord)
 			panic("pluginkit: lost candidate ownership")
 		}
 	}
-	active = &recordOwner{records: append([]*managedRecord(nil), nextOrder...)}
-	retired = &recordOwner{}
-	for _, r := range old.take() {
+	// These prepared owners are inactive until commit; source owners retain
+	// responsibility if publication is canceled while waiting for the gate.
+	active := &recordOwner{records: append([]*managedRecord(nil), nextOrder...), done: true}
+	retired := &recordOwner{done: true}
+	for _, r := range old.records {
 		if !selected[r] {
-			retired.add(r)
+			retired.records = append(retired.records, r)
 		}
 	}
-	candidate.take()
-	return active, retired
+	return ownershipTransfer{old: old, candidate: candidate, active: active, retired: retired}
 }
+
+// commit is constant-time, allocation-free and plugin-free under the gate.
+func (t ownershipTransfer) commit() (active, retired *recordOwner) {
+	if t.old.done || t.candidate.done {
+		panic("pluginkit: inactive publication source")
+	}
+	t.old.take()
+	t.candidate.take()
+	t.active.done = false
+	t.retired.done = false
+	return t.active, t.retired
+}
+
 func cleanupInstances(records []failureRecord) []InstanceError {
 	var result []InstanceError
 	for _, f := range records {

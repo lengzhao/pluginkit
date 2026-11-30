@@ -40,6 +40,10 @@ func WithRoot[T any](ctx context.Context, graph map[string]any, rootID string, u
 	}
 	p, e := prepareRootPlan[T](rootID, defs)
 	if e != nil {
+		if detail, ok := e.(*planFailure); ok {
+			f := captureFailure(detail.meta, detail.cause, scopeCtx.Err(), roleOrdinary)
+			return (operationOutcome{primary: &f}).operationError()
+		}
 		return failure(e, scopeCtx.Err(), roleOrdinary)
 	}
 	stage, primary := stageRoot[T](scopeCtx, p, nil, nil)

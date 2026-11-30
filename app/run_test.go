@@ -473,3 +473,24 @@ func TestRunFilePreCanceledOperation(t *testing.T) {
 		})
 	}
 }
+
+func TestRunDisplayPreservesFailureStage(t *testing.T) {
+	for _, stage := range []string{"prepare", "construct", "decode"} {
+		t.Run(stage, func(t *testing.T) {
+			f := newFixture()
+			graph := map[string]any{"main": f.def("root")}
+			switch stage {
+			case "prepare":
+				f.prepare = func(*testNode, context.Context) error { return errors.New("refused") }
+			case "construct":
+				f.construct = func(nodeConfig) error { return errors.New("refused") }
+			case "decode":
+				graph["main"].(map[string]any)["config"] = map[string]any{"name": 42}
+			}
+			err := Run(context.Background(), graph, Options{})
+			if err == nil || !strings.Contains(err.Error(), "stage="+stage) {
+				t.Fatalf("lost %s stage: %v", stage, err)
+			}
+		})
+	}
+}

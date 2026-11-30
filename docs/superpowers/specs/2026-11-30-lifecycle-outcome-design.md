@@ -1,6 +1,6 @@
 # 生命周期核心与错误结果模型简化设计
 
-日期：2026-11-30。状态：用户已确认方案 B、WithRoot 与 OperationError；尚未实施。
+日期：2026-11-30。状态：用户已确认方案 B、WithRoot 与 OperationError；已本地实施并验证，详见实施计划执行结果。
 分析基准：PR #3 已合并；当前实现为该 PR head `73d5c9e`。
 
 ## 1. 目标与不变量
@@ -213,7 +213,7 @@ scope 的回调是否进入、context 检查与归因统一由作用域 runner �
 - Build/BuildInto 行为、RootInfo、UpdateReport、build.Error.ContextError、诊断脱敏和 errors.Is/As 回归。
 - 静态特殊配置无需比较快照；动态配置保留 PR #3 的命名指针、NaN、私有引用、循环及复制预算语义。
 
-设计已确认。本轮仅整理实施计划，未开始实现，也不执行提交、推送、合并或部署。
+设计已确认，后续实现已获授权并完成。推送与新 PR 依用户后续授权执行，不自动合并或部署。
 
 ## 8. 设计审阅
 

@@ -32,7 +32,7 @@ func (e *Error) Error() string {
 	}
 	msg := "unknown error"
 	if e.Err != nil {
-		msg = e.Err.Error()
+		msg = fmt.Sprint(e.Err)
 	}
 	return fmt.Sprintf("pluginkit %s: field=%q use=%q id=%q: %s", e.Stage, e.Field, e.Use, e.ID, msg)
 }
@@ -67,5 +67,5 @@ type prepareFailure struct {
 	contextErr error
 }
 
-func (e *prepareFailure) Error() string { return e.err.Error() }
+func (e *prepareFailure) Error() string { return fmt.Sprint(e.err) }
 func (e *prepareFailure) Unwrap() error { return e.err }

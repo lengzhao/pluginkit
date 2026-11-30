@@ -25,6 +25,7 @@ type failureRecord struct {
 	cause, contextErr error
 	cancelled         bool
 	annotated         error
+	diagnostic        error
 }
 
 func captureFailure(meta failureMeta, cause, contextErr error, role failureRole) failureRecord {
@@ -37,13 +38,19 @@ func captureFailure(meta failureMeta, cause, contextErr error, role failureRole)
 		}
 		f.annotated = assembleErr(meta.field, meta.use, meta.id, meta.stage, wrapped)
 	}
+	f.diagnostic = f.legacyError()
+	if !meta.annotate && meta.stage != "" {
+		if detail, ok := cause.(*Error); !ok || detail == nil {
+			f.diagnostic = assembleErr(meta.field, meta.use, meta.id, meta.stage, cause)
+		}
+	}
 	return f
 }
 
 // Inspect only the returned cause at the failure boundary. Framework outcomes
 // already carry a decision; legacy stage knowledge stays inside build.
 func cancellationCause(err error) bool {
-	if err == nil {
+	if isNil(err) {
 		return false
 	}
 	if reporter, ok := err.(interface{ CancellationOnly() bool }); ok {
@@ -81,18 +88,7 @@ func (f failureRecord) legacyError() error {
 	}
 	return f.cause
 }
-func (f failureRecord) diagnosticError() error {
-	if f.meta.annotate {
-		return f.legacyError()
-	}
-	if e, ok := f.cause.(*Error); ok && e != nil {
-		return e
-	}
-	if f.meta.stage != "" {
-		return assembleErr(f.meta.field, f.meta.use, f.meta.id, f.meta.stage, f.cause)
-	}
-	return f.cause
-}
+func (f failureRecord) diagnosticError() error { return f.diagnostic }
 
 type operationOutcome struct {
 	primary *failureRecord

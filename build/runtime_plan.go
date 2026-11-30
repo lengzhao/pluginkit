@@ -10,6 +10,9 @@ import (
 func prepareManagedPlan[T any](rootID string, defs map[string]config.PluginUse) (*plan, map[string]any, error) {
 	p, err := prepareRootPlan[T](rootID, defs)
 	if err != nil {
+		if detail, ok := err.(*planFailure); ok {
+			return nil, nil, detail.cause
+		}
 		return nil, nil, err
 	}
 	configs := map[string]any{}

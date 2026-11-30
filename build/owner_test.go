@@ -79,7 +79,8 @@ func TestOwnershipPartition(t *testing.T) {
 	created := ownerRecord("new", &events, nil)
 	old := &recordOwner{records: []*managedRecord{reused, retired}}
 	candidate := &recordOwner{records: []*managedRecord{created}}
-	active, obsolete := partitionOwnership(old, candidate, []*managedRecord{reused, created})
+	transfer := partitionOwnership(old, candidate, []*managedRecord{reused, created})
+	active, obsolete := transfer.commit()
 	old.close()
 	candidate.close()
 	if len(events) != 0 {
@@ -113,5 +114,24 @@ func TestOwnershipPartitionRejectsInvalidSets(t *testing.T) {
 			}()
 			partitionOwnership(&recordOwner{records: []*managedRecord{a}}, &recordOwner{records: []*managedRecord{b}}, next)
 		})
+	}
+}
+
+func TestOwnershipPreparationIsNonMutatingAndPublicationAllocatesNothing(t *testing.T) {
+	transfers := make([]ownershipTransfer, 101)
+	for i := range transfers {
+		var events []string
+		a := ownerRecord("old", &events, nil)
+		b := ownerRecord("new", &events, nil)
+		old := &recordOwner{records: []*managedRecord{a}}
+		candidate := &recordOwner{records: []*managedRecord{b}}
+		transfers[i] = partitionOwnership(old, candidate, []*managedRecord{b})
+		if old.done || candidate.done || len(old.records) != 1 || len(candidate.records) != 1 {
+			t.Fatal("preparation transferred ownership before publication")
+		}
+	}
+	index := 0
+	if allocs := testing.AllocsPerRun(100, func() { transfers[index].commit(); index++ }); allocs != 0 {
+		t.Fatalf("publication allocated %g objects", allocs)
 	}
 }

@@ -1,6 +1,9 @@
 package build
 
-import "errors"
+import (
+	"fmt"
+	"strings"
+)
 
 // OperationError is a completed WithRoot failure. It records the primary cause
 // and cleanup failures independently; later context cancellation cannot change
@@ -51,8 +54,12 @@ func (e *OperationError) Error() string {
 	if e == nil {
 		return ""
 	}
-	if err := errors.Join(e.Unwrap()...); err != nil {
-		return err.Error()
+	var messages []string
+	for _, err := range e.Unwrap() {
+		messages = append(messages, fmt.Sprint(err))
 	}
-	return "pluginkit operation failed"
+	if len(messages) == 0 {
+		return "pluginkit operation failed"
+	}
+	return strings.Join(messages, "\n")
 }

@@ -230,6 +230,8 @@ func (r *Runtime[T]) updateLocked(ctx context.Context, defs map[string]config.Pl
 		r.definitions = defs
 		return report, nil
 	}
+	transfer := partitionOwnership(r.current.owner, stage.owned, orderedRecords(p, stage.records))
+	next := &managedGraph[T]{root: stage.root, plan: p, records: stage.records, configs: configs, owner: transfer.active}
 	r.gate.Lock()
 	if err := ctx.Err(); err != nil {
 		r.gate.Unlock()
@@ -238,8 +240,8 @@ func (r *Runtime[T]) updateLocked(ctx context.Context, defs map[string]config.Pl
 		report.CleanupErrors = cleanupInstances(cleanup)
 		return report, (operationOutcome{primary: &f, cleanup: cleanup}).legacyError()
 	}
-	active, retired := partitionOwnership(r.current.owner, stage.owned, orderedRecords(p, stage.records))
-	r.current = &managedGraph[T]{root: stage.root, plan: p, records: stage.records, configs: configs, owner: active}
+	_, retired := transfer.commit()
+	r.current = next
 	r.definitions = defs
 	report.Committed = true
 	r.gate.Unlock()

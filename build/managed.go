@@ -111,12 +111,12 @@ func prepareRootPlan[T any](rootID string, defs map[string]config.PluginUse) (*p
 			n.preparedConfig = v
 		} else {
 			if len(n.use.Config) > 0 {
-				return nil, fmt.Errorf("instance %q does not take config", n.use.ID)
+				return nil, rootPlanError(n, StageDecode, fmt.Errorf("instance %q does not take config", n.use.ID))
 			}
 		}
 		if n.spec.DepsType == nil {
 			if len(n.use.Deps) > 0 {
-				return nil, fmt.Errorf("instance %q does not take deps", n.use.ID)
+				return nil, rootPlanError(n, StageDeps, fmt.Errorf("instance %q does not take deps", n.use.ID))
 			}
 			continue
 		}
@@ -126,7 +126,7 @@ func prepareRootPlan[T any](rootID string, defs map[string]config.PluginUse) (*p
 		}
 		_, fields, err := inspectTarget(reflect.New(typ).Interface())
 		if err != nil {
-			return nil, err
+			return nil, rootPlanError(n, StageDeps, err)
 		}
 		seen := map[string]bool{}
 		for _, f := range fields {
@@ -136,28 +136,28 @@ func prepareRootPlan[T any](rootID string, defs map[string]config.PluginUse) (*p
 				if f.optional {
 					continue
 				}
-				return nil, fmt.Errorf("instance %q missing dep %q", n.use.ID, f.jsonName)
+				return nil, rootPlanError(n, StageDeps, fmt.Errorf("instance %q missing dep %q", n.use.ID, f.jsonName))
 			}
 			ids, err := depValues(raw)
 			if err != nil {
-				return nil, err
+				return nil, rootPlanError(n, StageDeps, err)
 			}
 			if !f.slice && len(ids) != 1 {
-				return nil, fmt.Errorf("dep %q needs exactly one instance", f.jsonName)
+				return nil, rootPlanError(n, StageDeps, fmt.Errorf("dep %q needs exactly one instance", f.jsonName))
 			}
 			for _, id := range ids {
 				dep := byID[id]
 				if dep == nil {
-					return nil, fmt.Errorf("unknown dependency %q", id)
+					return nil, rootPlanError(n, StageDeps, fmt.Errorf("unknown dependency %q", id))
 				}
 				if err := staticTypeCheck(f.elemType, dep.spec.ReturnType, dep.use); err != nil {
-					return nil, err
+					return nil, rootPlanError(n, StageDeps, err)
 				}
 			}
 		}
 		for key := range n.use.Deps {
 			if !seen[key] {
-				return nil, fmt.Errorf("instance %q has unknown dep %q", n.use.ID, key)
+				return nil, rootPlanError(n, StageDeps, fmt.Errorf("instance %q has unknown dep %q", n.use.ID, key))
 			}
 		}
 	}
@@ -191,4 +191,17 @@ func runtimeContext(ctx context.Context) context.Context {
 		return context.Background()
 	}
 	return ctx
+}
+
+// planFailure carries diagnostic metadata only inside the shared preflight.
+// Runtime strips it so legacy callers retain the original error type and text.
+type planFailure struct {
+	meta  failureMeta
+	cause error
+}
+
+func (e *planFailure) Error() string { return fmt.Sprint(e.cause) }
+func (e *planFailure) Unwrap() error { return e.cause }
+func rootPlanError(n *node, stage Stage, cause error) error {
+	return &planFailure{meta: failureMeta{stage: stage, field: n.field, id: n.use.ID, use: n.use.Use}, cause: cause}
 }

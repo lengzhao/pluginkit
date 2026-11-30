@@ -64,7 +64,7 @@ func operationFailureMessage(err error, phase string) string {
 		if detail.Stage == build.StageUse {
 			phase = "run"
 		}
-		return phaseMessage(phase, detail.ID, detail.Use, detail.Err)
+		return fmt.Sprintf("pluginkit app %s: stage=%s id=%q use=%q: %v", phase, detail.Stage, detail.ID, detail.Use, detail.Err)
 	}
 	return phaseMessage(phase, "", "", err)
 }
