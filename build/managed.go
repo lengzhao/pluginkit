@@ -30,6 +30,7 @@ func stageRoot[T any](ctx context.Context, p *plan, borrowed map[string]*managed
 	}()
 	stage := &stagedGraph[T]{records: map[string]*managedRecord{}, owned: &recordOwner{}}
 	values := map[string]any{}
+	var aliases aliasIndex
 	fail := func(n *node, cause error, role failureRole, stageName Stage) (*stagedGraph[T], *failureRecord) {
 		f := captureFailure(failureMeta{stage: stageName, field: n.field, id: n.use.ID, use: n.use.Use, annotate: role == rolePrepare}, cause, ctx.Err(), role)
 		return stage, &f
@@ -47,18 +48,15 @@ func stageRoot[T any](ctx context.Context, p *plan, borrowed map[string]*managed
 		if err != nil {
 			return fail(n, err, roleOrdinary, StageConstruct)
 		}
-		for _, r := range live {
-			if sameObject(value, r.value) {
-				return fail(n, fmt.Errorf("candidate %q aliases a live instance", n.use.ID), roleOrdinary, StageConstruct)
-			}
-		}
-		for _, r := range stage.owned.records {
-			if sameObject(value, r.value) {
-				return fail(n, fmt.Errorf("candidate %q aliases another candidate", n.use.ID), roleOrdinary, StageConstruct)
-			}
+		switch aliases.lookup(value, live) {
+		case aliasLive:
+			return fail(n, fmt.Errorf("candidate %q aliases a live instance", n.use.ID), roleOrdinary, StageConstruct)
+		case aliasCandidate:
+			return fail(n, fmt.Errorf("candidate %q aliases another candidate", n.use.ID), roleOrdinary, StageConstruct)
 		}
 		r := &managedRecord{id: n.use.ID, use: n.use.Use, value: value}
 		stage.owned.add(r)
+		aliases.addCandidate(r)
 		stage.records[n.use.ID] = r
 		values[n.use.ID] = value
 		if isNil(value) {
@@ -162,14 +160,6 @@ func prepareRootPlan[T any](rootID string, defs map[string]config.PluginUse) (*p
 		}
 	}
 	return p, nil
-}
-
-func sameObject(a, b any) bool {
-	if a == nil || b == nil {
-		return false
-	}
-	av, bv := reflect.ValueOf(a), reflect.ValueOf(b)
-	return av.Type() == bv.Type() && av.Kind() == reflect.Pointer && av.Type().Elem().Size() != 0 && av.Pointer() == bv.Pointer()
 }
 
 func copyDefinitions(in map[string]config.PluginUse) (map[string]config.PluginUse, error) {
