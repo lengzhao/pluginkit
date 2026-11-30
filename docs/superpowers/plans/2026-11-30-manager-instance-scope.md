@@ -1,6 +1,6 @@
 # Manager WithInstance Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** 用通用单实例作用域替换内置 Manager 命令的临时服务图，同时保留现有生命周期和服务图兼容能力。
 
@@ -8,7 +8,7 @@
 
 **Tech Stack:** Go 1.26.1、现有标准库与 yaml.v3，无新依赖。
 
-**Spec:** [已确认设计](../specs/2026-11-30-manager-instance-scope-design.md)，用户已选方案 B。本次仅整理计划，未授权实施。后续可沿用本会话顺序实施、结束后独立审查的方式。
+**Spec:** [已确认设计](../specs/2026-11-30-manager-instance-scope-design.md)，用户已选方案 B。用户已授权本会话顺序实施、独立审查与新 PR。后续可沿用本会话顺序实施、结束后独立审查的方式。
 
 ## Global Constraints
 
@@ -44,8 +44,8 @@
 | app/plugins/manager/service_benchmark_test.go | 真实纯构造耗时，和图装配基准分别报告 |
 | build/doc.go、README.md | 新 API、所有权与兼容说明 |
 
-- [ ] 实施授权后核对工作区、PR #5/#6 和最新 main；选择包含当前已确认行为的隔离分支，未合并则明确依赖/目标分支，不自动合并。
-- [ ] 单独记录本计划 BASE，运行 `go test ./... -count=2`；保存基线 ScopedRootLifecycle 基准。保留另一个计划及用户改动，不捎带索引实现。
+- [x] 实施授权后核对工作区、PR #5/#6 和最新 main；选择包含当前已确认行为的隔离分支，未合并则明确依赖/目标分支，不自动合并。
+- [x] 单独记录本计划 BASE，运行 `go test ./... -count=2`；保存基线 ScopedRootLifecycle 基准。保留另一个计划及用户改动，不捎带索引实现。
 
 ## Task 1: 提取共用作用域控制
 
@@ -53,11 +53,11 @@
 
 start 返回的 failure 已在发生点冻结；解析/预检失败可无 owner，staging 失败必须携带已取得的 owner。该 helper 不解析图、不调用 registry、不自动调用 Runnable.Run。参数合法性检查仍在公有入口调用 start 前完成。
 
-- [ ] 补 `TestWithRootScopeOrdering` 特征用例：Prepare 失败的 Close 观察 `runCtx.Err()==nil`，返回后派生 ctx 已取消；成功/use 失败/use panic 的 Close 观察 `context.Canceled`。原始主因和清理 cause 分别可 errors.Is，getter 身份不变。
-- [ ] 先在原实现运行 `go test ./build -run 'TestWithRoot|TestOperationError|TestCaptureFailure' -count=2`。这是纯提取，记录特征测试基线，不制造新的失败行为。
-- [ ] 在 scope.go 收敛 context 创建、预取消、初始化失败回滚、use 前取消检查、use 结果冻结、正常取消/Close 和 callback panic 清理；WithRoot 的 start 保留 parseGraph→copyDefinitions→prepareRootPlan→stageRoot 原顺序及元数据。
-- [ ] `go test ./build ./app -count=2` 和 `go test -race ./build` 通过；复核 Runtime 没有被改为使用一次性回调流程。
-- [ ] 提交 `refactor(build): share one-shot scope control`。
+- [x] 补 `TestWithRootScopeOrdering` 特征用例：Prepare 失败的 Close 观察 `runCtx.Err()==nil`，返回后派生 ctx 已取消；成功/use 失败/use panic 的 Close 观察 `context.Canceled`。原始主因和清理 cause 分别可 errors.Is，getter 身份不变。
+- [x] 先在原实现运行 `go test ./build -run 'TestWithRoot|TestOperationError|TestCaptureFailure' -count=2`。这是纯提取，记录特征测试基线，不制造新的失败行为。
+- [x] 在 scope.go 收敛 context 创建、预取消、初始化失败回滚、use 前取消检查、use 结果冻结、正常取消/Close 和 callback panic 清理；WithRoot 的 start 保留 parseGraph→copyDefinitions→prepareRootPlan→stageRoot 原顺序及元数据。
+- [x] `go test ./build ./app -count=2` 和 `go test -race ./build` 通过；复核 Runtime 没有被改为使用一次性回调流程。
+- [x] 提交 `refactor(build): share one-shot scope control`。
 
 ## Task 2: 增加 WithInstance
 
@@ -65,13 +65,13 @@ start 返回的 failure 已在发生点冻结；解析/预检失败可无 owner�
 
 **Produces:** `InstanceInfo{ID string; Use string}`；`WithInstance[T](ctx context.Context, info InstanceInfo, create func()(T,error), use func(context.Context,T)error) error`。
 
-- [ ] 写 `TestWithInstanceLifecycle`、`TestWithInstanceArguments`、`TestWithInstanceFailures`，缺少 API 时先运行 `go test ./build -run TestWithInstance` 观察失败。
-- [ ] 断言：未注册 Use 也成功且 registry 不变；nil ctx 可用；空 ID/nil create/nil use 为 StageResolve 且工厂零调用；预取消工厂零调用；nil/typed nil 为 StageTypeCheck，不调用 Prepare/use。
-- [ ] 断言成功顺序为 create→Prepare→use→Close，Close 仅一次；`create: return node, boom` 时 Close/Prepare/use 均零次；构造失败为 StageConstruct，标签精确等于 info，不能被用户 cause 自带的 build.Error 元数据覆盖，原 cause 仍可 errors.Is/As。
-- [ ] 写 `TestInstanceAndRootScopeOutcomes` 对等表：构造/Prepare/use 失败、context.Canceled、DeadlineExceeded、混合错误、晚取消、typed nil cause、cleanup-only、use panic；检查 frozen CancellationOnly、StagePrepare ContextError、主因/清理 getter 身份。构造和清理错误不成为纯取消。
-- [ ] 实现参数检查与单实例 start：工厂成功后登记 managedRecord，nil 检查后可选 Prepare；失败用原失败角色及阶段冻结；所有路径交给 Task1 helper，不复制第二份控制器。不增加自动 Run 或 alias 索引。
-- [ ] `go test ./build ./app/... -count=2`、`go test -race ./build` 通过，新增公有 API 文档说明工厂失败资源责任与无跨作用域检测。
-- [ ] 提交 `feat(build): add managed single-instance scope`。
+- [x] 写 `TestWithInstanceLifecycle`、`TestWithInstanceArguments`、`TestWithInstanceFailures`，缺少 API 时先运行 `go test ./build -run TestWithInstance` 观察失败。
+- [x] 断言：未注册 Use 也成功且 registry 不变；nil ctx 可用；空 ID/nil create/nil use 为 StageResolve 且工厂零调用；预取消工厂零调用；nil/typed nil 为 StageTypeCheck，不调用 Prepare/use。
+- [x] 断言成功顺序为 create→Prepare→use→Close，Close 仅一次；`create: return node, boom` 时 Close/Prepare/use 均零次；构造失败为 StageConstruct，标签精确等于 info，不能被用户 cause 自带的 build.Error 元数据覆盖，原 cause 仍可 errors.Is/As。
+- [x] 写 `TestInstanceAndRootScopeOutcomes` 对等表：构造/Prepare/use 失败、context.Canceled、DeadlineExceeded、混合错误、晚取消、typed nil cause、cleanup-only、use panic；检查 frozen CancellationOnly、StagePrepare ContextError、主因/清理 getter 身份。构造和清理错误不成为纯取消。
+- [x] 实现参数检查与单实例 start：工厂成功后登记 managedRecord，nil 检查后可选 Prepare；失败用原失败角色及阶段冻结；所有路径交给 Task1 helper，不复制第二份控制器。不增加自动 Run 或 alias 索引。
+- [x] `go test ./build ./app/... -count=2`、`go test -race ./build` 通过，新增公有 API 文档说明工厂失败资源责任与无跨作用域检测。
+- [x] 提交 `feat(build): add managed single-instance scope`。
 
 ## Task 3: Manager 使用强类型单实例入口
 
@@ -79,23 +79,23 @@ start 返回的 failure 已在发生点冻结；解析/预检失败可无 owner�
 
 **Produces:** 内置命令以 `WithInstance[*service]` 执行，`InstanceInfo{ID:"manager", Use:ServiceKind}`；factory 为纯 newService(cfg)，use 回调只调用 root.Run(scope)。
 
-- [ ] 扩展 `TestManagerCommandInputs`、`TestManagerCommandServesWithoutRunningBusiness`、`TestManagerDocumentDiagnostics`：默认 :8080 的配置选择保持；空工作台不读 Source；显式空文档/坏 root 在监听前失败；UTF-16、数值、Origin、Source UsageError 包装、帮助零动作保持。
-- [ ] 加 `TestManagerServiceKindCompatibility`，以原 ServiceKind 图经 WithRoot 真正启动 HTTP 并取消回收，初始文档含 []byte 原文；断言原 kind 仍可 Lookup、重复注册仍拒绝、监听失败标签为 manager/ServiceKind，关闭/晚到错误继续保留。不重置或跳过真实全局注册冲突。
-- [ ] 先运行相关测试固定当前行为；将 map/临时图改为 `serviceConfig{Addr:c.addr}`。只有 ConfigSet 才设置 InitialYAML、RootID 和 Origin；无配置时 RootID 保持空，避免解析空文档。移除命令中的图/注册查找路径，不修改 register.go/service.go 的兼容契约。
-- [ ] `go test ./app/... ./manager -count=2` 与 Manager race 通过；真实命令图作用域结束后才回收启动图，SIGINT/SIGTERM/端口释放仍通过。
-- [ ] 提交 `refactor(app): run Manager in a single-instance scope`。
+- [x] 扩展 `TestManagerCommandInputs`、`TestManagerCommandServesWithoutRunningBusiness`、`TestManagerDocumentDiagnostics`：默认 :8080 的配置选择保持；空工作台不读 Source；显式空文档/坏 root 在监听前失败；UTF-16、数值、Origin、Source UsageError 包装、帮助零动作保持。
+- [x] 加 `TestManagerServiceKindCompatibility`，以原 ServiceKind 图经 WithRoot 真正启动 HTTP 并取消回收，初始文档含 []byte 原文；断言原 kind 仍可 Lookup、重复注册仍拒绝、监听失败标签为 manager/ServiceKind，关闭/晚到错误继续保留。不重置或跳过真实全局注册冲突。
+- [x] 先运行相关测试固定当前行为；将 map/临时图改为 `serviceConfig{Addr:c.addr}`。只有 ConfigSet 才设置 InitialYAML、RootID 和 Origin；无配置时 RootID 保持空，避免解析空文档。移除命令中的图/注册查找路径，不修改 register.go/service.go 的兼容契约。
+- [x] `go test ./app/... ./manager -count=2` 与 Manager race 通过；真实命令图作用域结束后才回收启动图，SIGINT/SIGTERM/端口释放仍通过。
+- [x] 提交 `refactor(app): run Manager in a single-instance scope`。
 
 ## Task 4: 基准、文档、独立验收
 
 **Interfaces:** 仅使用前三项产物，不增加新协议或性能开关。
 
-- [ ] 写 `BenchmarkInstanceRootLifecycle`，相同无 IO 实例/配置对比 WithRoot 与 WithInstance，包含小配置和代表性 []byte 原文；结果外置保存，保留现有 ScopedRootLifecycle 的前后对照。
-- [ ] 写 `BenchmarkManagerServiceConstruction`，仅测真实 newService 的纯 Handler/文档构造，不调用 Prepare、不监听端口；与无 IO 作用域微基准分开报告，不称其为真实 Manager 完整启动延迟。
-- [ ] 使用相同 Go/机器，`go test ./build -run '^$' -bench 'BenchmarkInstanceRootLifecycle|BenchmarkScopedRootLifecycle' -benchmem -count=5`、Manager 构造基准 count=5；报告 ns/op、B/op、allocs/op 与波动，不预填收益数字。
-- [ ] 更新 build/doc.go 和 README：API、factory/borrowed 所有权、注册无关、use 不自动 Run、ServiceKind 兼容路径；确认没有“Manager 删除注册”或全局 alias 保证。
-- [ ] Go1.26.1 全量 `go test ./... -count=2`、`go test -race ./... -count=2`、`go vet ./...`、`git diff --check`；Linux/386 Manager 测试编译与全仓 build，Windows/amd64 build；示例与真实 HTTP/信号验证。交叉编译不宣称真机运行。
-- [ ] 独立审查整分支：重点核对公有 API 增量是否只提供通用生命周期，WithRoot 行为与 Runtime 未回退。有效问题补回归并修复；最终报告基准与风险，无性能证据不宣称加速。
-- [ ] 提交 `docs(build): document and benchmark single-instance scopes`。提交/推送/PR 须以后续授权为准；本次计划不触发实施或外部写入。
+- [x] 写 `BenchmarkInstanceRootLifecycle`，相同无 IO 实例/配置对比 WithRoot 与 WithInstance，包含小配置和代表性 []byte 原文；结果外置保存，保留现有 ScopedRootLifecycle 的前后对照。
+- [x] 写 `BenchmarkManagerServiceConstruction`，仅测真实 newService 的纯 Handler/文档构造，不调用 Prepare、不监听端口；与无 IO 作用域微基准分开报告，不称其为真实 Manager 完整启动延迟。
+- [x] 使用相同 Go/机器，`go test ./build -run '^$' -bench 'BenchmarkInstanceRootLifecycle|BenchmarkScopedRootLifecycle' -benchmem -count=5`、Manager 构造基准 count=5；报告 ns/op、B/op、allocs/op 与波动，不预填收益数字。
+- [x] 更新 build/doc.go 和 README：API、factory/borrowed 所有权、注册无关、use 不自动 Run、ServiceKind 兼容路径；确认没有“Manager 删除注册”或全局 alias 保证。
+- [x] Go1.26.1 全量 `go test ./... -count=2`、`go test -race ./... -count=2`、`go vet ./...`、`git diff --check`；Linux/386 Manager 测试编译与全仓 build，Windows/amd64 build；示例与真实 HTTP/信号验证。交叉编译不宣称真机运行。
+- [x] 独立审查整分支：重点核对公有 API 增量是否只提供通用生命周期，WithRoot 行为与 Runtime 未回退。有效问题补回归并修复；最终报告基准与风险，无性能证据不宣称加速。
+- [x] 提交 `docs(build): document and benchmark single-instance scopes`。提交/推送/PR 须以后续授权为准；本次计划不触发实施或外部写入。
 
 ## 自检与交付
 

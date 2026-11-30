@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 type instanceProbe struct {
@@ -118,7 +119,8 @@ func TestInstanceAndRootScopeOutcomes(t *testing.T) {
 		cleanup bool
 	}{
 		{"construct", StageConstruct, false, false}, {"construct-cancel", StageConstruct, false, false},
-		{"prepare", StagePrepare, false, true}, {"prepare-pure", StagePrepare, true, false}, {"prepare-late", StagePrepare, false, false},
+		{"prepare", StagePrepare, false, true},
+		{"prepare-nil-cancel", StageResolve, true, false}, {"create-nil-cancel", StageResolve, true, false}, {"prepare-pure", StagePrepare, true, false}, {"prepare-late", StagePrepare, false, false},
 		{"use", StageUse, false, true}, {"use-self", StageUse, false, false}, {"use-pure", StageUse, true, false}, {"use-nil-cancel", StageUse, true, false},
 		{"use-mixed", StageUse, false, false}, {"use-late", StageUse, false, false}, {"deadline", StageUse, false, false}, {"typed-nil", StageUse, false, false},
 		{"cleanup", "", false, true}, {"panic", "", false, false},
@@ -135,6 +137,8 @@ func TestInstanceAndRootScopeOutcomes(t *testing.T) {
 				switch tc.mode {
 				case "prepare":
 					n.prepareErr = outcomeBusiness
+				case "prepare-nil-cancel":
+					n.onPrepare = cancel
 				case "prepare-pure":
 					n.prepareErr = context.Canceled
 					n.onPrepare = cancel
@@ -146,6 +150,9 @@ func TestInstanceAndRootScopeOutcomes(t *testing.T) {
 				}
 				create := func() (*instanceProbe, error) {
 					events = append(events, "create")
+					if tc.mode == "create-nil-cancel" {
+						cancel()
+					}
 					if tc.mode == "construct" {
 						return n, outcomeBusiness
 					}
@@ -238,4 +245,23 @@ func btoi(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+func TestWithInstanceOpaqueNil(t *testing.T) {
+	op := getScopeOp(t, WithInstance(context.Background(), InstanceInfo{ID: "native"}, func() (unsafe.Pointer, error) { return nil, nil }, func(context.Context, unsafe.Pointer) error { t.Error("used nil native handle"); return nil }))
+	if op.PrimaryError().(*Error).Stage != StageTypeCheck {
+		t.Fatal(op)
+	}
+	native := unsafe.Pointer(new(int))
+	called := false
+	err := WithInstance(context.Background(), InstanceInfo{ID: "native"}, func() (unsafe.Pointer, error) { return native, nil }, func(_ context.Context, p unsafe.Pointer) error {
+		called = true
+		if p != native {
+			t.Error("native pointer changed")
+		}
+		return nil
+	})
+	if err != nil || !called {
+		t.Fatal(err, called)
+	}
 }

@@ -10,16 +10,16 @@ Go 1.26.1，macOS arm64 / Apple M4；benchtime=100ms，count=5，顺序运行，
 | BASE BenchmarkScopedRootLifecycle/nested/runtime | 10949 (10920–10982) | 16418 | 222 |
 | BASE BenchmarkScopedRootLifecycle/private-nan/scoped | 2298 (2281–2383) | 4970 | 54 |
 | BASE BenchmarkScopedRootLifecycle/private-nan/runtime | 2721 (2715–2924) | 6627 | 69 |
-| current BenchmarkInstanceRootLifecycle/bytes-0/root | 3805 (3724–3915) | 5842 | 77 |
-| current BenchmarkInstanceRootLifecycle/bytes-0/instance | 334 (315–346) | 496 | 10 |
-| current BenchmarkInstanceRootLifecycle/bytes-65536/root | 712368 (704927–750155) | 916754 | 96 |
-| current BenchmarkInstanceRootLifecycle/bytes-65536/instance | 308 (307–315) | 496 | 10 |
-| current BenchmarkScopedRootLifecycle/flat/scoped | 3494 (3363–3523) | 6635 | 78 |
-| current BenchmarkScopedRootLifecycle/flat/runtime | 3538 (3513–3599) | 7147 | 82 |
-| current BenchmarkScopedRootLifecycle/nested/scoped | 10627 (10555–11251) | 15649 | 214 |
-| current BenchmarkScopedRootLifecycle/nested/runtime | 11424 (11340–11558) | 16418 | 222 |
-| current BenchmarkScopedRootLifecycle/private-nan/scoped | 2295 (2270–2304) | 4970 | 54 |
-| current BenchmarkScopedRootLifecycle/private-nan/runtime | 2722 (2689–2738) | 6627 | 69 |
+| current BenchmarkInstanceRootLifecycle/bytes-0/root | 3455 (3451–3549) | 5842 | 77 |
+| current BenchmarkInstanceRootLifecycle/bytes-0/instance | 310 (308–311) | 496 | 10 |
+| current BenchmarkInstanceRootLifecycle/bytes-65536/root | 706754 (704960–721390) | 916352 | 96 |
+| current BenchmarkInstanceRootLifecycle/bytes-65536/instance | 310 (307–319) | 496 | 10 |
+| current BenchmarkScopedRootLifecycle/flat/scoped | 3361 (3351–3426) | 6635 | 78 |
+| current BenchmarkScopedRootLifecycle/flat/runtime | 3541 (3526–3628) | 7147 | 82 |
+| current BenchmarkScopedRootLifecycle/nested/scoped | 10783 (10657–10929) | 15650 | 214 |
+| current BenchmarkScopedRootLifecycle/nested/runtime | 11038 (10978–11202) | 16418 | 222 |
+| current BenchmarkScopedRootLifecycle/private-nan/scoped | 2280 (2277–2300) | 4970 | 54 |
+| current BenchmarkScopedRootLifecycle/private-nan/runtime | 2747 (2716–2981) | 6627 | 69 |
 | construct-only BenchmarkManagerServiceConstruction/empty | 4890 (4683–4998) | 5875 | 88 |
 | construct-only BenchmarkManagerServiceConstruction/document | 10175 (10134–10273) | 17339 | 189 |
 

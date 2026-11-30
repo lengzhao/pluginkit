@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// OperationError is a completed WithRoot failure. It records the primary cause
+// OperationError is a completed WithRoot or WithInstance failure. It records the primary cause
 // and cleanup failures independently; later context cancellation cannot change
 // its cancellation classification. Use errors.Is/As to inspect original causes.
 type OperationError struct{ outcome operationOutcome }
