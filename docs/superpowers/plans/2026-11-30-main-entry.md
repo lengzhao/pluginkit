@@ -27,7 +27,7 @@
 
 1. 信号取消与 Close 返回 context.Canceled 同时发生时，必须失败，不能被 errors.Is 掩盖（任务 1、4）。
 2. 第一次信号后根 Run/Prepare 不返回时，第二次信号仍可终止进程（任务 4）。
-3. YAML 多文档、嵌套重复键、非字符串键和显式 ID 改名，不能静默选择错误入口（任务 2、3）。
+3. YAML 多文档、嵌套重复键、非字符串键和顶层显式 ID，不能静默选择错误入口（任务 2、3）。
 4. 根 Run panic 或返回前仍使用共享依赖时，不能死锁或提前关闭依赖（任务 2）。
 5. --help、错误参数及正常快速返回路径不能留下进程级信号监听或多次打印错误（任务 4）。
 
@@ -67,7 +67,7 @@
 - Produces: `type Options struct { RootID string }`；`Run(ctx context.Context, graph map[string]any, opts Options) error`。
 - 内部错误：`type phaseError struct { phase string; err error }`，实现 Error/Unwrap；`onlyCancellation(err error) bool` 供任务 4 使用，不导出。
 
-- [ ] **Step 1: 写根选择测试。** `TestRunRootSelection` 表驱动覆盖默认 main、显式根、显式 id 改名后按 ID 选择、缺失 main 不猜根、不支持的根类型、typed nil 根、未注册 kind、nil context 和预先取消；断言 nil context 不构造、预先取消保持 errors.Is(context.Canceled)，不可达实例不构造，依赖 Runnable 不自动 Run，根恰好一次。
+- [ ] **Step 1: 写根选择测试。** `TestRunRootSelection` 表驱动覆盖默认 main、显式根、顶层显式 id 不覆盖键名、缺失 main 不猜根、不支持的根类型、typed nil 根、未注册 kind、nil context 和预先取消；断言 nil context 不构造、预先取消保持 errors.Is(context.Canceled)，不可达实例不构造，依赖 Runnable 不自动 Run，根恰好一次。
 - [ ] **Step 2: 写生命周期测试。** `TestRunLifecycle` 用事件序列断言依赖 New/Prepare → 根 New/Prepare → 根 Run → 根 Close → 依赖 Close；共享依赖一次关闭；根正常返回后其运行 context 在 Close 前已取消，而 Close 的 context 未取消、deadline 约为五秒。`TestRunFailureCleanup` 覆盖 New/Prepare/Run 错误、运行中取消、根收到取消但返回 nil、业务错误与清理错误聚合、失败 Prepare 实例清理、Close 失败不跳过其他实例。
 - [ ] **Step 3: 写异常边界测试。** `TestRunWaitsBeforeClose` 使用 channel 屏障断言取消后 Run 未返回时没有 Close；释放屏障后能退出。`TestRunPanicCleanup` 在测试边界 recover，断言原 panic 传播且 Close 已执行。`TestOnlyCancellation` 覆盖 nil、纯取消、包装取消、多取消 join、取消+业务错误、StageClose 内取消、StageValidate 内取消；仅运行/准备期间纯取消可判为取消，任何清理失败和校验失败都不能判为正常取消。
 - [ ] **Step 4: 验证失败。** `go test ./app -run 'Test(Run|OnlyCancellation)' -count=1`；预期缺少 API/实现而失败。
