@@ -106,3 +106,71 @@ func TestCloseReportsLateServeFailure(t *testing.T) {
 		t.Fatalf("worker failure lost: %v", err)
 	}
 }
+
+type ownerContextHTTP struct {
+	got                       context.Context
+	stop                      chan struct{}
+	shutdownCalls, closeCalls int
+	closeErr                  error
+}
+
+func (f *ownerContextHTTP) Serve(l net.Listener) error {
+	defer l.Close()
+	<-f.stop
+	return http.ErrServerClosed
+}
+func (f *ownerContextHTTP) Shutdown(ctx context.Context) error {
+	f.got = ctx
+	f.shutdownCalls++
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	close(f.stop)
+	return nil
+}
+func (f *ownerContextHTTP) Close() error { f.closeCalls++; close(f.stop); return f.closeErr }
+func TestCloseUsesOwnerContext(t *testing.T) {
+	for _, mode := range []string{"active", "canceled", "deadline"} {
+		t.Run(mode, func(t *testing.T) {
+			type key struct{}
+			ctx := context.WithValue(context.Background(), key{}, "cleanup owner")
+			deadline := time.Now().Add(time.Minute)
+			if mode == "deadline" {
+				deadline = time.Now().Add(-time.Second)
+			}
+			ctx, cancel := context.WithDeadline(ctx, deadline)
+			defer cancel()
+			if mode == "canceled" {
+				cancel()
+			}
+			forced := errors.New("forced close error")
+			h := &ownerContextHTTP{stop: make(chan struct{}), closeErr: forced}
+			s, _ := newService(serviceConfig{Addr: "127.0.0.1:0"})
+			s.http = h
+			if err := s.Prepare(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			err := s.Close(ctx)
+			if h.got != ctx || h.got.Value(key{}) != "cleanup owner" {
+				t.Fatalf("cleanup context was replaced: %v", h.got)
+			}
+			if mode == "active" {
+				if err != nil || h.closeCalls != 0 {
+					t.Fatal(err, h.closeCalls)
+				}
+			} else {
+				if !errors.Is(err, ctx.Err()) || !errors.Is(err, forced) || h.closeCalls != 1 {
+					t.Fatal(err, h.closeCalls)
+				}
+			}
+			select {
+			case <-s.done:
+			default:
+				t.Fatal("returned before worker exit")
+			}
+			if again := s.Close(context.Background()); again != err || h.shutdownCalls != 1 {
+				t.Fatal("cleanup not idempotent", again, h.shutdownCalls)
+			}
+		})
+	}
+}
