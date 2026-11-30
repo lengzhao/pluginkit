@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/lengzhao/pluginkit"
+	"github.com/lengzhao/pluginkit/app/launch"
+	"github.com/lengzhao/pluginkit/app/presets/standard"
 	"github.com/lengzhao/pluginkit/build"
 )
 
@@ -145,13 +147,17 @@ func TestMainHelper(t *testing.T) {
 	if mode == "pre-canceled" {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		os.Exit(runCommand(ctx, "missing-pre-canceled.yaml", Options{}, func() bool { return true }, os.Stderr))
+		standard.Register()
+		call := launch.Invocation{Args: os.Args[1:], In: os.Stdin, Out: os.Stdout, Err: os.Stderr}
+		os.Exit(finishStartup(executeStartup(ctx, "", call), func() bool { return true }, os.Stderr))
 	}
 	if mode == "late-run" || mode == "late-prepare" {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		lateCancel = cancel
-		os.Exit(runCommand(ctx, os.Args[2], Options{}, func() bool { return ctx.Err() != nil }, os.Stderr))
+		standard.Register()
+		call := launch.Invocation{Args: os.Args[1:], In: os.Stdin, Out: os.Stdout, Err: os.Stderr}
+		os.Exit(finishStartup(executeStartup(ctx, "", call), func() bool { return ctx.Err() != nil }, os.Stderr))
 	}
 	Main()
 }

@@ -96,13 +96,11 @@ func (s *service) Run(ctx context.Context) error {
 		return ctx.Err()
 	}
 }
-func (s *service) Close(context.Context) error {
+func (s *service) Close(ctx context.Context) error {
 	s.closeOnce.Do(func() {
 		if s.listener == nil {
 			return
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
 		s.closeErr = s.http.Shutdown(ctx)
 		if s.closeErr != nil {
 			s.closeErr = errors.Join(s.closeErr, s.http.Close())

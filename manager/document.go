@@ -63,32 +63,7 @@ func (d Document) ToYAML() ([]byte, error) {
 
 // FromYAML 从 YAML 导入 Document，支持顶层共享实例与 deps 引用。
 func FromYAML(data []byte) (Document, error) {
-	var raw map[string]any
-	if err := yaml.Unmarshal(data, &raw); err != nil {
-		return Document{}, err
-	}
-	if len(raw) == 0 {
-		return Document{}, fmt.Errorf("empty yaml")
-	}
-
-	instances := make(map[string]PluginNode, len(raw))
-	for id, value := range raw {
-		node, err := parsePluginNode(value)
-		if err != nil {
-			return Document{}, fmt.Errorf("%s: %w", id, err)
-		}
-		instances[id] = node
-	}
-
-	rootID, shared, err := splitRootAndShared(instances)
-	if err != nil {
-		return Document{}, err
-	}
-	return Document{
-		RootID: rootID,
-		Plugin: instances[rootID],
-		Shared: shared,
-	}, nil
+	return importYAMLDocument(data, "", false)
 }
 
 func splitRootAndShared(instances map[string]PluginNode) (string, map[string]PluginNode, error) {

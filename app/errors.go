@@ -11,7 +11,6 @@ import (
 type phaseError struct {
 	phase      string
 	err        error
-	id, use    string
 	diagnostic *configio.ParseError
 }
 
@@ -32,7 +31,7 @@ func (e *phaseError) Error() string {
 		}
 		return strings.Join(parts, "\n")
 	}
-	return phaseMessage(e.phase, e.id, e.use, e.err)
+	return phaseMessage(e.phase, e.err)
 }
 func (e *phaseError) Unwrap() error {
 	if e == nil {
@@ -53,7 +52,7 @@ func outerOperation(err error) *build.OperationError {
 	}
 	if e, ok := err.(*phaseError); ok && e != nil {
 		switch e.phase {
-		case "operation", "open", "run", "close":
+		case "operation":
 			op, _ := e.err.(*build.OperationError)
 			return op
 		}
@@ -67,11 +66,8 @@ func operationFailureMessage(err error, phase string) string {
 		}
 		return fmt.Sprintf("pluginkit app %s: stage=%s id=%q use=%q: %v", phase, detail.Stage, detail.ID, detail.Use, detail.Err)
 	}
-	return phaseMessage(phase, "", "", err)
+	return phaseMessage(phase, err)
 }
-func phaseMessage(phase, id, use string, err error) string {
-	if id != "" {
-		return fmt.Sprintf("pluginkit app %s: id=%q use=%q: %v", phase, id, use, err)
-	}
+func phaseMessage(phase string, err error) string {
 	return fmt.Sprintf("pluginkit app %s: %v", phase, err)
 }
