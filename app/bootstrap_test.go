@@ -138,3 +138,69 @@ func registerStartupTest(t *testing.T, constructor any) string {
 	pluginkit.Register(kind, constructor)
 	return kind
 }
+
+func TestFinishStartup(t *testing.T) {
+	for _, tc := range []struct {
+		name                                             string
+		args                                             []string
+		business, cancelRun, lateCancel, cleanup, signal bool
+		want                                             int
+	}{
+		{name: "success"},
+		{name: "usage", args: []string{"--unknown"}, want: 2},
+		{name: "business", business: true, want: 1},
+		{name: "signal cancellation", cancelRun: true, signal: true},
+		{name: "self cancellation", cancelRun: true, want: 1},
+		{name: "cancellation cleanup failure", cancelRun: true, signal: true, cleanup: true, want: 1},
+		{name: "late cancellation", business: true, lateCancel: true, signal: true, want: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			f := newFixture()
+			f.run = func(_ *testNode, ctx context.Context) error {
+				if tc.cancelRun {
+					cancel()
+					return ctx.Err()
+				}
+				if tc.business {
+					return errBusiness
+				}
+				return nil
+			}
+			f.close = func(*testNode, context.Context) error {
+				if tc.lateCancel {
+					cancel()
+				}
+				if tc.cleanup {
+					return errCleanup
+				}
+				return nil
+			}
+			args := tc.args
+			if args == nil {
+				args = []string{"--config", writeConfig(t, "main: {use: "+f.kind+"}")}
+			}
+			standard.Register()
+			var stdout, stderr bytes.Buffer
+			err := executeStartup(ctx, "", launch.Invocation{Args: args, Out: &stdout, Err: &stderr})
+			got := finishStartup(err, func() bool { return tc.signal && ctx.Err() != nil }, &stderr)
+			if got != tc.want {
+				t.Fatalf("exit=%d want=%d err=%v", got, tc.want, err)
+			}
+			if got == 0 {
+				if stderr.Len() != 0 {
+					t.Fatal("successful exit printed error", stderr.String())
+				}
+			} else if strings.Count(stderr.String(), "pluginkit app") != 1 {
+				t.Fatal("missing/duplicate final error", stderr.String())
+			}
+			if tc.business && !strings.Contains(stderr.String(), errBusiness.Error()) {
+				t.Fatal("business cause missing", stderr.String())
+			}
+			if tc.cleanup && !strings.Contains(stderr.String(), errCleanup.Error()) {
+				t.Fatal("cleanup cause missing", stderr.String())
+			}
+		})
+	}
+}
