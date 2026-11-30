@@ -5,7 +5,7 @@ import (
 	"errors"
 )
 
-// WithRoot prepares a fresh root-reachable graph, invokes use once, then closes
+// WithRoot prepares a fresh root-reachable graph, invokes use at most once, then closes
 // owned instances in reverse dependency order. The callback must finish all its
 // resource-using work before returning; values must not escape its scope.
 // It has no update handle, publication lock or comparison snapshots. A nil ctx

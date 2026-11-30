@@ -104,3 +104,12 @@ Close 等待当前 Use 结束，标记关闭后拒绝 Use 和更新，并逆序�
 
 
 `Runtime.RootInfo()` 返回当前根实例的 `(id, kind)`，不暴露根对象；更新后返回新 kind，关闭后保留 id、kind 为空。与其他 Runtime 方法一样，不应在 Use 回调内同步调用。
+
+
+## 静态入口与共享核心
+
+单次调用可用 `build.WithRoot(ctx, graph, rootID, func(scope context.Context, root T) error)`，它不创建 Runtime、更新快照或发布锁。app.Run 已使用该作用域入口。静态图与 Runtime 共用预检查、构造/Prepare、拥有记录和逆序回收，但 Runtime 单独负责变化比较、借用/退役集合及发布。
+
+候选 owner 只拥有新建记录；复用实例仅借用。发布前失败只回收新对象。Use 排空且检查取消后，在发布锁内把新建/复用记录转给新图，旧图只留下退役记录待回收；不引入引用计数。转移不会自动取消调用方传入 Prepare 的 context。
+
+WithRoot 返回的 OperationError 将主失败和清理失败分开，取消状态在源头冻结。其 CleanupErrors 的 Err 带 StageClose/ID/kind 包装，原 cause 可解包；原有 UpdateReport.CleanupErrors 继续保留原始清理 cause，字段含义、顺序、Committed/Failure 以及旧 API 的直接 sentinel 分支不变。
