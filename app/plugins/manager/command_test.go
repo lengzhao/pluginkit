@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
@@ -104,5 +105,14 @@ func TestManagerCommandServesWithoutRunningBusiness(t *testing.T) {
 		if s.calls != wantCalls || constructed != 0 {
 			t.Fatal("edit read/run mismatch", s.calls, constructed)
 		}
+	}
+}
+
+func TestManagerCommandParseDiagnosticSafe(t *testing.T) {
+	s := &source{data: "main: {use: missing, config: {n: !!int SENSITIVE_VALUE}}"}
+	c, _ := New(Config{}, Deps{Source: s})
+	err := c.Execute(context.Background(), launch.Invocation{Args: []string{"--config", "input"}})
+	if err == nil || strings.Contains(err.Error(), "SENSITIVE_VALUE") {
+		t.Fatalf("unsafe public parse diagnostic: %v", err)
 	}
 }

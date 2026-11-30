@@ -86,3 +86,13 @@ func TestInvocationBorrowedResources(t *testing.T) {
 		t.Fatalf("%v closed=%v", err, stream.closed)
 	}
 }
+
+func TestExecuteRejectsWrongRootAndTypedNil(t *testing.T) {
+	pluginkit.Register("test/launch-wrong", func() (int, error) { return 1, nil })
+	pluginkit.Register("test/launch-nil", func() (*testLauncher, error) { return nil, nil })
+	for _, kind := range []string{"test/launch-wrong", "test/launch-nil"} {
+		if err := Execute(context.Background(), map[string]any{"bootstrap": map[string]any{"use": kind}}, Invocation{}); err == nil {
+			t.Fatal("invalid root accepted", kind)
+		}
+	}
+}

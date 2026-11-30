@@ -42,6 +42,9 @@ func newService(cfg serviceConfig) (*service, error) {
 		}
 		var doc editor.Document
 		doc, err = editor.FromYAMLWithRoot([]byte(cfg.InitialYAML), cfg.RootID)
+		if err != nil {
+			return nil, &documentError{cause: err}
+		}
 		if err == nil {
 			handler, err = editor.NewWithDocument(editor.Options{}, doc)
 		}
@@ -102,3 +105,11 @@ func (s *service) Close(context.Context) error {
 	})
 	return s.closeErr
 }
+
+// Keep parser values out of final process diagnostics; the original cause remains inspectable.
+type documentError struct{ cause error }
+
+func (e *documentError) Error() string {
+	return "manager: invalid initial YAML document or selected root"
+}
+func (e *documentError) Unwrap() error { return e.cause }
