@@ -13,15 +13,18 @@ import (
 )
 
 // Main runs the default or explicitly selected bootstrap graph and exits.
-// Only the host owns process streams, signals and final error reporting.
-func Main() {
-	os.Exit(runHost(launch.Invocation{Args: os.Args[1:], In: os.Stdin, Out: os.Stdout, Err: os.Stderr}))
+// Without a profile it preserves the standard command, prefix and signal policy.
+// A single profile selects an application-specific launcher and terminal policy.
+// The host owns borrowed process streams and the final os.Exit. To retain a
+// func() function value, wrap Main as func() { Main() }.
+func Main(profiles ...HostProfile) {
+	os.Exit(runHost(launch.Invocation{Args: os.Args[1:], In: os.Stdin, Out: os.Stdout, Err: os.Stderr}, profiles...))
 }
 
 func runCLI(args []string, stdout, stderr io.Writer) int {
 	return runHost(launch.Invocation{Args: args, Out: stdout, Err: stderr})
 }
-func runHost(call launch.Invocation) int {
+func runDefaultHost(call launch.Invocation) int {
 	if call.Out == nil {
 		call.Out = io.Discard
 	}

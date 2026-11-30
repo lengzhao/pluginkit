@@ -360,3 +360,37 @@ report, err := runtime.Update(ctx, newGraph)
 
 现有 `Build` / `BuildInto` 保持一次性装配行为。运行期重建不保留受影响实例的对象身份，
 不迁移内存状态或后台任务。详见 [运行期重建](docs/runtime-update.md) 和 `examples/rebuild`。
+
+### Custom application hosts
+
+`app.Main()` retains the standard CLI. Applications with an existing command
+parser can pass one `app.HostProfile` with their own bootstrap graph and final
+reporter:
+
+```go
+app.Main(app.HostProfile{
+    Bootstrap: applicationBootstrap(), // Launcher at "bootstrap"
+    FrameworkPrefix: false,            // pass --help and all args to the launcher
+    FrameworkSignals: false,           // application startup owns its signal policy
+    Finish: reportApplicationResult,   // func(error, io.Writer) int; after cleanup
+})
+```
+
+`Bootstrap` and `Finish` are required for a custom profile. The reporter owns the
+final diagnostic and exit-code policy; only `app.Main` exits the process. The
+profile and its graph must not be mutated during execution. No business resources
+should be held by the reporter. Returning success for a cleanup failure is a
+reporter policy error: inspect the complete operation outcome, not only its primary.
+
+A launcher can run a real application graph with
+`launch.RunMain(ctx, graph, "main", invocation)`. Empty root ID defaults to `main`.
+The root must implement `pluginkit.Runnable`; an optional, named
+`launch.InvocationReceiver` receives a copied argument slice and borrowed streams
+immediately before `Run` (after `Prepare`). Constructors and `Prepare` must not
+require the invocation. The root must release retained invocation references when
+`Run` completes and must never close the host's streams. No IO or invocation data
+is serialized into graph configuration or stored in context/global request state.
+
+This is an opt-in application-layer extension; `Build`, ownership, and the graph
+lifecycle contracts are unchanged. The variadic `Main` keeps existing `Main()`
+calls compatible, but an assigned `func()` value must use `func() { app.Main() }`.
