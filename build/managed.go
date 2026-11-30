@@ -26,6 +26,9 @@ func stageRoot[T any](ctx context.Context, p *plan, borrowed map[string]*managed
 	defer func() {
 		for _, n := range p.steps {
 			n.preparedConfig = reflect.Value{}
+			n.preparedDeps = nil
+			n.depIDs = nil
+			n.depsResolved = false
 		}
 	}()
 	stage := &stagedGraph[T]{records: map[string]*managedRecord{}, owned: &recordOwner{}}

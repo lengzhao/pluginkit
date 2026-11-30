@@ -121,9 +121,12 @@ func compileRootPlan(rootID string, want reflect.Type, graph map[string]config.P
 		if err != nil {
 			return assembleErr(id, use.Use, use.ID, StageDeps, err)
 		}
-		sort.Strings(depIDs)
 		n.depIDs = depIDs
 		n.depsResolved = true
+		// DFS ordering is deterministic, but topology errors must retain the
+		// original order within each dependency list.
+		depIDs = append([]string(nil), depIDs...)
+		sort.Strings(depIDs)
 		for _, depID := range depIDs {
 			if err := visit(depID); err != nil {
 				return err
