@@ -365,3 +365,17 @@ func TestRunErrorIdentity(t *testing.T) {
 		})
 	}
 }
+
+func TestRunIdentityComesFromBuiltGraph(t *testing.T) {
+	f := newFixture()
+	graph := map[string]any{"main": f.def("root")}
+	f.construct = func(nodeConfig) error { graph["main"] = map[string]any{"use": "changed-input-kind"}; return nil }
+	f.run = func(*testNode, context.Context) error { return errBusiness }
+	err := Run(context.Background(), graph, Options{})
+	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("use=%q", f.kind)) || strings.Contains(err.Error(), "changed-input-kind") {
+		t.Fatalf("identity followed caller mutation: %v", err)
+	}
+	if !errors.Is(err, errBusiness) {
+		t.Fatal(err)
+	}
+}

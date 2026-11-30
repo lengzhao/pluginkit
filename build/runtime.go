@@ -108,6 +108,19 @@ func Open[T any](ctx context.Context, graph map[string]any, rootID string) (*Run
 	return &Runtime[T]{rootID: rootID, definitions: defs, current: next}, nil
 }
 
+// RootInfo returns the configured root ID and the active plugin kind, without
+// exposing the root object. After Close, the kind is empty. Like other Runtime
+// methods it must not be called synchronously from a Use callback.
+func (r *Runtime[T]) RootInfo() (id, kind string) {
+	r.gate.RLock()
+	defer r.gate.RUnlock()
+	if r.current == nil {
+		return r.rootID, ""
+	}
+	steps := r.current.plan.steps
+	return r.rootID, steps[len(steps)-1].use.Use
+}
+
 // Use runs fn against one complete graph and pins all its dependencies until fn
 // returns. Concurrent callbacks are allowed; plugins retain their normal thread
 // safety contracts. Root, dependencies, streams and other resource-using values

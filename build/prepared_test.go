@@ -106,3 +106,32 @@ func TestManagedPreparedConfigPrivateReferenceFallback(t *testing.T) {
 		t.Fatalf("private snapshot mutated: %+v %v", report, err)
 	}
 }
+
+func TestRuntimeRootInfo(t *testing.T) {
+	a := fmt.Sprintf("test/root-info/%d", preparedIDs.Add(1))
+	b := a + "/next"
+	pluginkit.Register(a, func() (*preparedNode, error) { return &preparedNode{value: 1}, nil })
+	pluginkit.Register(b, func() (*preparedNode, error) { return &preparedNode{value: 2}, nil })
+	graph := map[string]any{"chosen": map[string]any{"use": a}}
+	r, err := build.Open[*preparedNode](context.Background(), graph, "chosen")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if id, kind := r.RootInfo(); id != "chosen" || kind != a {
+		t.Fatalf("root=%q %q", id, kind)
+	}
+	graph["chosen"] = map[string]any{"use": b}
+	if _, err := r.Update(context.Background(), graph); err != nil {
+		t.Fatal(err)
+	}
+	if id, kind := r.RootInfo(); id != "chosen" || kind != b {
+		t.Fatalf("stale root=%q %q", id, kind)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if id, kind := r.RootInfo(); id != "chosen" || kind != "" {
+		t.Fatalf("closed root=%q %q", id, kind)
+	}
+}
