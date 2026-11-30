@@ -6,6 +6,7 @@ import "fmt"
 type Stage string
 
 const (
+	StageUse       Stage = "use"
 	StagePrepare   Stage = "prepare"
 	StageClose     Stage = "close"
 	StageResolve   Stage = "resolve"
