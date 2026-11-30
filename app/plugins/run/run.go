@@ -4,13 +4,11 @@ package run
 import (
 	"context"
 	"errors"
-	"flag"
-	"fmt"
 	"github.com/lengzhao/pluginkit"
 	"github.com/lengzhao/pluginkit/app/configio"
 	"github.com/lengzhao/pluginkit/app/launch"
+	"github.com/lengzhao/pluginkit/app/plugins/internal/commandutil"
 	"github.com/lengzhao/pluginkit/build"
-	"io"
 )
 
 const Kind = "pluginkit/command/run"
@@ -31,30 +29,18 @@ func (*command) Help() string {
 	return "usage: app run [--config path] [--root id]\ndefaults: config.yaml, main"
 }
 func (c *command) Execute(ctx context.Context, call launch.Invocation) error {
-	fs := flag.NewFlagSet("run", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	path := fs.String("config", "config.yaml", "configuration path")
-	root := fs.String("root", "main", "root ID")
-	if err := fs.Parse(call.Args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			_, err = fmt.Fprintln(call.Out, c.Help())
-			return err
-		}
-		return &launch.UsageError{Reason: "invalid run arguments"}
-	}
-	if *path == "" || *root == "" || fs.NArg() != 0 {
-		return &launch.UsageError{Reason: "config and root must be nonempty; positional arguments are not supported"}
-	}
-	if err := ctx.Err(); err != nil {
+	selection, help, err := commandutil.Parse(ctx, call, commandutil.Options{Name: c.Name(), Help: c.Help(), DefaultConfig: "config.yaml"})
+	if err != nil || help {
 		return err
 	}
-	doc, err := c.source.Load(ctx, *path)
+
+	doc, err := commandutil.Load(ctx, c.source, selection.Path)
 	if err != nil {
-		return fmt.Errorf("load configuration: %w", err)
+		return err
 	}
 	graph, err := configio.Decode(doc)
 	if err != nil {
 		return err
 	}
-	return build.WithRoot[pluginkit.Runnable](ctx, graph, *root, func(scope context.Context, root pluginkit.Runnable) error { return root.Run(scope) })
+	return build.WithRoot[pluginkit.Runnable](ctx, graph, selection.RootID, func(scope context.Context, root pluginkit.Runnable) error { return root.Run(scope) })
 }

@@ -42,22 +42,15 @@ func runHost(call launch.Invocation) int {
 	ctx, stop, received := notifyTermination(context.Background())
 	defer stop()
 	call.Args = rest
-	err = executeStartup(ctx, path, call)
-	code := launchExitCode(err, received)
-	if code != 0 {
-		fmt.Fprintln(call.Err, &phaseError{phase: "operation", err: err})
-	}
-	return code
+	return finishStartup(executeStartup(ctx, path, call), received, call.Err)
 }
 
-func runCommand(ctx context.Context, path string, opts Options, received func() bool, stderr io.Writer) int {
-	err := RunFile(ctx, path, opts)
-	op := outerOperation(err)
-	if err == nil || (op != nil && received() && op.CancellationOnly()) {
-		return 0
+func finishStartup(err error, received func() bool, stderr io.Writer) int {
+	code := launchExitCode(err, received)
+	if code != 0 {
+		fmt.Fprintln(stderr, &phaseError{phase: "operation", err: err})
 	}
-	fmt.Fprintln(stderr, err)
-	return 1
+	return code
 }
 
 func notifySignals(parent context.Context, signals ...os.Signal) (context.Context, func(), func() bool) {

@@ -437,7 +437,7 @@ func TestRunNestedOperationFailure(t *testing.T) {
 				case "mixed":
 					return errors.Join(inner, errBusiness)
 				case "display wrapper":
-					return &phaseError{phase: "run", err: inner}
+					return &phaseError{phase: "operation", err: inner}
 				case "legacy close":
 					return &build.Error{Stage: build.StageClose, Err: context.Canceled}
 				}
