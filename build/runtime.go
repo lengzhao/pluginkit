@@ -396,7 +396,14 @@ func prepareManagedPlan[T any](rootID string, defs map[string]config.PluginUse) 
 			if err != nil {
 				return nil, nil, err
 			}
-			configs[n.use.ID] = v.Interface()
+			if snapshot, ok := snapshotConfig(v); ok {
+				configs[n.use.ID] = snapshot.Interface()
+				n.preparedConfig = v
+			} else {
+				// Preserve legacy preparation for configs whose private/opaque state
+				// cannot be copied safely. Constructors never receive the snapshot.
+				configs[n.use.ID] = v.Interface()
+			}
 		} else {
 			if len(n.use.Config) > 0 {
 				return nil, nil, fmt.Errorf("instance %q does not take config", n.use.ID)

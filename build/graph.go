@@ -10,13 +10,14 @@ import (
 )
 
 type node struct {
-	index  int
-	field  string
-	list   bool
-	target targetField
-	want   reflect.Type
-	use    config.PluginUse
-	spec   pluginkit.Spec
+	index          int
+	field          string
+	list           bool
+	target         targetField
+	want           reflect.Type
+	use            config.PluginUse
+	spec           pluginkit.Spec
+	preparedConfig reflect.Value
 }
 
 func topoSort(nodes []*node) ([]*node, error) {
