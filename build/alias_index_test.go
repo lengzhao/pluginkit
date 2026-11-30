@@ -23,9 +23,8 @@ func scanAlias(live, candidates []*managedRecord, value any) aliasSource {
 func aliasPool() []any {
 	a, b := new(int), new(int)
 	var nilInt *int
-	return []any{nil, a, b, identityPointer(a), nilInt, (*string)(nil), new(struct{}), 1, map[string]int{}, []int{1}, func() {}, make(chan int), reflectOpaque(a)}
+	return []any{nil, a, b, identityPointer(a), nilInt, (*string)(nil), new(struct{}), 1, map[string]int{}, []int{1}, func() {}, make(chan int), reflect.ValueOf(a).UnsafePointer()}
 }
-func reflectOpaque(p *int) any { return reflect.ValueOf(p).UnsafePointer() }
 func checkAliasSequence(t *testing.T, data []byte) {
 	t.Helper()
 	pool := aliasPool()

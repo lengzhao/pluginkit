@@ -204,3 +204,24 @@ func TestAliasStagingFailureMatrix(t *testing.T) {
 		})
 	}
 }
+
+func TestAliasStagingNilInterface(t *testing.T) {
+	kind := fmt.Sprintf("test/alias-nil/%d", managedTestIDs.Add(1))
+	pluginkit.Register(kind, func() (any, error) { return nil, nil })
+	defs, err := parseGraph(map[string]any{"root": map[string]any{"use": kind}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := prepareRootPlan[any]("root", defs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage, failure := stageRoot[any](context.Background(), p, nil, nil)
+	if failure == nil || failure.meta.stage != StageTypeCheck || failure.meta.id != "root" || failure.meta.use != kind || failure.cause.Error() != `candidate "root" is nil` {
+		t.Fatalf("nil interface diagnostic: %+v", failure)
+	}
+	if len(stage.owned.records) != 1 {
+		t.Fatal("nil registration sequence changed")
+	}
+	stage.owned.close()
+}
