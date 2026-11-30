@@ -62,6 +62,12 @@ func TestImportModesPreserveWireValues(t *testing.T) {
 			if err != nil || doc.RootID != "main" || len(doc.Shared) != 0 || fmt.Sprint(doc.Plugin.Config["n"]) != "9007199254740993" || doc.Plugin.Config["name"] != "你好😀" {
 				t.Fatalf("explicit=%v doc=%+v err=%v", explicit, doc, err)
 			}
+			switch doc.Plugin.Config["n"].(type) {
+			case int, int64:
+			default:
+				t.Fatalf("integer type changed: %T (%v)", doc.Plugin.Config["n"], doc.Plugin.Config["n"])
+			}
+
 		}
 	}
 }

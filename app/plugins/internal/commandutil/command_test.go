@@ -53,7 +53,7 @@ func TestParse(t *testing.T) {
 			var out bytes.Buffer
 			got, help, err := Parse(ctx, launch.Invocation{Args: tc.args, Out: &out}, opts)
 			var usage *launch.UsageError
-			if errors.As(err, &usage) != tc.usage || errors.Is(err, context.Canceled) != tc.cancel || help != tc.help {
+			if (err != nil) != (tc.usage || tc.cancel) || errors.As(err, &usage) != tc.usage || errors.Is(err, context.Canceled) != tc.cancel || help != tc.help {
 				t.Fatalf("selection=%+v help=%v err=%v", got, help, err)
 			}
 			if err == nil && !help && !reflect.DeepEqual(got, tc.want) {
