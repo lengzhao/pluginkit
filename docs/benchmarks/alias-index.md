@@ -22,7 +22,7 @@ GOTOOLCHAIN=go1.26.1 go test ./build -run '^$' \
   -bench '^BenchmarkAliasLookup$' -benchmem -benchtime=100ms -count=5
 ```
 
-公有 API fixture 是无 IO 的星形图：总计 N 个非零大小指针节点，root 引用 N-1 个叶子；配置只含 version。WithRoot/Open 计入解析、配置预检、装配、关闭；Open 还含 Runtime 建立。更新交替使用预建配置，borrowed 是完全相同配置的 no-op（Runtime 在 staging 前返回）；small-dirty 只改变 root，rebuild 改变全部节点。更新不计入首次 Open 和最终 Close（循环后 StopTimer），节点 Close 为空实现。这里不是 HTTP、业务构造或生产启动测量。
+公有 API fixture 是无 IO 的星形图：总计 N 个非零大小指针节点，root 引用 N-1 个叶子；配置只含 version。WithRoot/Open 计入解析、配置预检、装配、关闭；Open 还含 Runtime 建立。更新交替使用预建配置，borrowed 是完全相同配置的 no-op（Runtime 经过 staging，每个节点均走 borrowed continue，跳过构造和索引查询）；small-dirty 只改变 root，rebuild 改变全部节点。更新不计入首次 Open 和最终 Close（循环后 StopTimer），节点 Close 为空实现。这里不是 HTTP、业务构造或生产启动测量。
 
 表中时间为五次中位数 [最小–最大]，单位 ns/op；B/op 与 allocs/op 是中位数。短时大图迭代较少，范围为观察波动，不是统计显著性区间。Go 内部 map 的随机分配可使 allocs 中位数相差 1，不应归因为索引。
 
@@ -85,7 +85,7 @@ GOTOOLCHAIN=go1.26.1 go test ./build -run '^$' \
 
 只有一个新候选但 live 很大、或者构造后立即命中 live 时，需要付出完整种表成本：1024 live 的微基准约 63 µs、191 KB，明显贵于一次扫描。完整 small-dirty 更新没有可靠的普遍加速证据；表中较小变化不能视为承诺。早/晚碰撞的完整失败路径未单独基准，只验证了语义与关闭责任。
 
-全部 borrowed 的 no-op 路径未进入 staging，未新增索引表；小图 allocs/op 完全相同，大图的 ±1 波动属于既有 map/测量变化。时间控制仍有约数个百分点漂移，因此不把 no-op 的变化归因于本优化。直接 staging 全 borrowed 测试另行确认不重构造/Prepare；全不可索引身份的微基准中，两侧分配相同，索引保持 nil。
+全部 borrowed 的 no-op 路径经过 staging，但所有节点均走 borrowed continue，不执行索引查询，未新增索引表；小图 allocs/op 完全相同，大图的 ±1 波动属于既有 map/测量变化。时间控制仍有约数个百分点漂移，因此不把 no-op 的变化归因于本优化。直接 staging 全 borrowed 测试另行确认不重构造/Prepare；全不可索引身份的微基准中，两侧分配相同，索引保持 nil。
 
 ## 正确性与验证
 
