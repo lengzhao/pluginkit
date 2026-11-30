@@ -225,6 +225,24 @@ if err := build.WireContributions(
 
 当多个插件向同一个 registry 贡献能力、又不想在 deps 里形成环时，把收集器建模为独立插件实例，build 完成后再 wire。没有贡献者时不会调用收集器；有贡献者但找不到可装配的收集器时返回 `build.ErrNoContributionsCollector`；`nil` result 是 no-op。
 
+## 管理单个独立实例
+
+已知构造方式且无需依赖图时，可用 `build.WithInstance`，与 `WithRoot` 共用作用域、取消和错误结果机制：
+
+```go
+err := build.WithInstance(ctx,
+    build.InstanceInfo{ID: "service", Use: "diagnostic-label"},
+    func() (*MyService, error) { return newService() },
+    func(scope context.Context, service *MyService) error { return service.Run(scope) },
+)
+```
+
+`ID` 必填，`Use` 仅用于诊断，无需注册。入口不解码配置、不自动调用 Run；nil context 按 build 约定使用 Background。
+工厂必须交出新建、独立拥有的实例；同时返回值和错误时不接管该值，失败资源由工厂负责。成功后可选 Prepare，回调结束后由内核 Close，失败暴露 `OperationError`。
+实例和其资源使用不得逃逸回调；不提供跨作用域别名检测。回调 panic 尝试清理后继续传播，构造/Prepare/Close 的 panic 保证与 WithRoot 相同。
+
+内置 Manager 命令使用这个入口直接传递强类型配置，省去临时单节点图；现有 `pluginkit/service/manager` 注册及服务图配置仍兼容。HTTP 服务仍由实例 Prepare/Run/Close 管理，内核不认识 HTTP、命令或信号。
+
 ## 查看插件配置与扩展点
 
 按 kind 查看已注册插件类型的配置字段和依赖扩展点：
