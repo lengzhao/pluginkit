@@ -18,6 +18,9 @@ type node struct {
 	use            config.PluginUse
 	spec           pluginkit.Spec
 	preparedConfig reflect.Value
+	preparedDeps   *dependencyPlan
+	depIDs         []string
+	depsResolved   bool
 }
 
 func topoSort(nodes []*node) ([]*node, error) {
@@ -32,9 +35,13 @@ func topoSort(nodes []*node) ([]*node, error) {
 		indeg[n.use.ID] = 0
 	}
 	for _, n := range nodes {
-		ids, err := collectDepIDs(n.use.Deps)
-		if err != nil {
-			return nil, assembleErr(n.field, n.use.Use, n.use.ID, StageDeps, err)
+		ids := n.depIDs
+		if !n.depsResolved {
+			var err error
+			ids, err = collectDepIDs(n.use.Deps)
+			if err != nil {
+				return nil, assembleErr(n.field, n.use.Use, n.use.ID, StageDeps, err)
+			}
 		}
 		seen := map[string]bool{}
 		for _, id := range ids {

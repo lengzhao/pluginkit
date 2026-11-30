@@ -9,15 +9,14 @@ import (
 )
 
 type phaseError struct {
-	phase      string
-	err        error
-	diagnostic *configio.ParseError
+	phase string
+	err   error
 }
 
 func (e *phaseError) Error() string {
 	if e.phase == "parse" {
-		if e.diagnostic != nil {
-			return "pluginkit app parse: " + e.diagnostic.Error()
+		if diagnostic, ok := e.err.(*configio.ParseError); ok && diagnostic != nil {
+			return "pluginkit app parse: " + diagnostic.Error()
 		}
 		return "pluginkit app parse: invalid configuration; expected one object document with unique string keys"
 	}
@@ -36,6 +35,13 @@ func (e *phaseError) Error() string {
 func (e *phaseError) Unwrap() error {
 	if e == nil {
 		return nil
+	}
+	// Preserve RunFile's historical direct parser-cause chain. The safe
+	// ParseError is retained only as the display carrier at this boundary.
+	if e.phase == "parse" {
+		if diagnostic, ok := e.err.(*configio.ParseError); ok && diagnostic != nil {
+			return diagnostic.Unwrap()
+		}
 	}
 	return e.err
 }

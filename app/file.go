@@ -28,9 +28,7 @@ func loadGraph(path string) (map[string]any, error) {
 	}
 	graph, err := configio.Decode(doc)
 	if err != nil {
-		var diagnostic *configio.ParseError
-		errors.As(err, &diagnostic)
-		return nil, &phaseError{phase: "parse", err: diagnostic.Unwrap(), diagnostic: diagnostic}
+		return nil, &phaseError{phase: "parse", err: err}
 	}
 	return graph, nil
 }

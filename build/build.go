@@ -154,7 +154,13 @@ func construct(n *node, constructed map[string]any) (any, error) {
 	}
 
 	if spec.DepsType != nil {
-		val, err := injectDeps(spec.DepsType, n.use.Deps, constructed)
+		var val reflect.Value
+		var err error
+		if n.preparedDeps != nil {
+			val, err = injectPreparedDeps(spec.DepsType, n.preparedDeps, constructed)
+		} else {
+			val, err = injectDeps(spec.DepsType, n.use.Deps, constructed)
+		}
 		if err != nil {
 			return nil, assembleErr(n.field, n.use.Use, n.use.ID, StageDeps, err)
 		}
