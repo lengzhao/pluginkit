@@ -6,6 +6,7 @@ import (
 
 	"github.com/lengzhao/pluginkit"
 	"github.com/lengzhao/pluginkit/build"
+	"github.com/lengzhao/pluginkit/config"
 )
 
 // Options selects the application root by its resolved instance ID.
@@ -36,6 +37,13 @@ func Run(ctx context.Context, graph map[string]any, opts Options) (err error) {
 			err = errors.Join(err, &phaseError{phase: "close", err: closeErr})
 		}
 	}()
+	// Open validated the root definition. Use the same config parser for its
+	// kind so typed PluginUse and map definitions have identical diagnostics.
+	fields, parseErr := config.Parse(map[string]any{opts.RootID: graph[opts.RootID]})
+	kind := ""
+	if parseErr == nil && len(fields) == 1 && len(fields[0].Uses) == 1 {
+		kind = fields[0].Uses[0].Use
+	}
 	var failureContext error
 	called := false
 	err = runtime.Use(runCtx, func(root pluginkit.Runnable) error {
@@ -51,7 +59,7 @@ func Run(ctx context.Context, graph map[string]any, opts Options) (err error) {
 		err = failureContext
 	}
 	if err != nil {
-		err = &phaseError{phase: "run", err: err, contextErr: failureContext}
+		err = &phaseError{phase: "run", err: err, contextErr: failureContext, id: opts.RootID, use: kind}
 	}
 	return err
 }

@@ -11,11 +11,16 @@ type phaseError struct {
 	phase      string
 	err        error
 	contextErr error
+	id         string
+	use        string
 }
 
 func (e *phaseError) Error() string {
 	if e.phase == "parse" {
 		return "pluginkit app parse: invalid configuration; expected one object document with unique string keys"
+	}
+	if e.id != "" {
+		return fmt.Sprintf("pluginkit app %s: id=%q use=%q: %v", e.phase, e.id, e.use, e.err)
 	}
 	return fmt.Sprintf("pluginkit app %s: %v", e.phase, e.err)
 }

@@ -75,6 +75,17 @@ func validateYAML(n *yaml.Node, seen map[*yaml.Node]bool) error {
 		keys := make(map[string]bool, len(n.Content)/2)
 		for i := 0; i < len(n.Content); i += 2 {
 			key := n.Content[i]
+			aliases := map[*yaml.Node]bool{}
+			for key != nil && key.Kind == yaml.AliasNode {
+				if aliases[key] {
+					return fmt.Errorf("line %d: cyclic configuration key alias", n.Content[i].Line)
+				}
+				aliases[key] = true
+				key = key.Alias
+			}
+			if key == nil {
+				return fmt.Errorf("line %d: invalid configuration key alias", n.Content[i].Line)
+			}
 			if key.Kind != yaml.ScalarNode || key.Tag != "!!str" {
 				return fmt.Errorf("line %d: configuration keys must be strings", key.Line)
 			}

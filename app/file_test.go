@@ -121,3 +121,36 @@ func TestRunFileSafeDiagnostics(t *testing.T) {
 		t.Fatal("underlying diagnostic not preserved")
 	}
 }
+
+func TestRunFileStringAliasKeys(t *testing.T) {
+	f := newFixture()
+	f.run = func(n *testNode, _ context.Context) error {
+		if n.cfg.Name != "aliased" {
+			t.Errorf("alias key not decoded: %+v", n.cfg)
+		}
+		return nil
+	}
+	body := fmt.Sprintf("main:\n  use: %s\n  config:\n    &name name: original\nselected:\n  use: %s\n  config:\n    *name: aliased\n", f.kind, f.kind)
+	if err := RunFile(context.Background(), writeConfig(t, body), Options{RootID: "selected"}); err != nil {
+		t.Fatal(err)
+	}
+}
+func TestRunFileAliasKeyValidation(t *testing.T) {
+	for _, tc := range []struct{ name, config string }{
+		{"duplicate alias", "    &key name: first\n    *key: second\n"},
+		{"duplicate literal", "    &key name: first\n    name: second\n"},
+		{"nonstring target", "    name: &key 42\n    *key: ignored\n"},
+		{"collection target", "    name: &key [one]\n    *key: ignored\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture()
+			body := fmt.Sprintf("main:\n  use: %s\n  config:\n%s", f.kind, tc.config)
+			if err := RunFile(context.Background(), writeConfig(t, body), Options{}); err == nil {
+				t.Fatal("accepted invalid alias key")
+			}
+			if len(f.snapshot()) != 0 {
+				t.Fatal("constructed invalid configuration", f.snapshot())
+			}
+		})
+	}
+}

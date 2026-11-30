@@ -142,6 +142,13 @@
 
 审查提出的 typed nil 分类器崩溃按实际进程影响提升为 Important 并修复：`TestOnlyCancellationTypedNil` 及 SIGINT/SIGTERM 子进程测试已 RED→GREEN。修复后重新通过全量、race 和 vet；未再次委派审查。
 
-保留三项非阻塞小项供后续决定：根 Run 的业务错误诊断尚未附 ID/kind；YAML 字符串别名键尚未支持；README 的信号文字尚可补充非 Unix/既有订阅者的限定。后续信号默认行为会受操作系统、继承的忽略状态和其他订阅者影响；本实现仅释放自己的订阅。
+三项原非阻塞小项已按用户后续要求全部完善：根 Run 的业务错误诊断附 ID/kind；支持 YAML 字符串别名键并按解析后的键检查重复；README 和设计说明补充非 Unix/既有订阅者的信号限定。后续信号默认行为会受操作系统、继承的忽略状态和其他订阅者影响；本实现仅释放自己的订阅。
 
 执行决定：隔离工作树从管理目录移入 code 可写目录，避免反复提权（仅路径变化）；Go 命令临时启用 checksum 服务（需要访问该服务）；沿用顶层键名作为 ID（不新增顶层 id 别名）；Go 缓存放在临时目录（首次编译较慢）；取消来源用新增 ContextError 方法表达，避免改变现有 Error struct 布局（增加一层保留 Unwrap 的内部错误包装）；typed nil 崩溃按重要问题修复（额外回归覆盖）。
+
+
+### PR 收尾补充
+
+- `TestRunErrorIdentity` 已 RED→GREEN，覆盖 map 与 PluginUse 根配置及 errors.Is/As 链。
+- `TestRunFileStringAliasKeys` 已 RED→GREEN；额外覆盖别名/字面量重复键、非字符串和集合目标拒绝，构建前失败。
+- 远端 main 仍在 360eb3c；本 PR 同时包含已存在的 da26c3e 受管理运行图前置提交，入口本身不调用 Update、不启用热更新。

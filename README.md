@@ -118,9 +118,9 @@ myapp --help
 go run ./examples/main --config examples/main/config.yaml
 ```
 
-顶层键名就是实例 ID，顶层对象内的 `id` 不覆盖它。不猜测入口、不添加别名，不要求原有 `Build` / `BuildInto` 用户配置 `main`。配置文件支持一个 YAML 文档（含 JSON），拒绝空文档、重复键、非字符串键和额外文档；不做插值、合并或文件发现。
+顶层键名就是实例 ID，顶层对象内的 `id` 不覆盖它。不猜测入口、不添加别名，不要求原有 `Build` / `BuildInto` 用户配置 `main`。配置文件支持一个 YAML 文档（含 JSON），支持指向字符串的别名键，并按解析后的键检查重复；拒绝空文档、重复键、非字符串键和额外文档；不做插值、合并或文件发现。
 
-启动器按依赖顺序构造与 `Prepare`，仅调用根的 `Run(ctx)`，返回后按逆序 `Close`，共享依赖只关闭一次。第一次 SIGINT/SIGTERM 取消运行 context，后续信号恢复默认处理，可强制终止。`Run` 必须响应取消、等待自己的业务 goroutine 退出并停止使用依赖后返回；不能依赖稍后的 `Close` 才让 `Run` 退出。`Prepare` 启动的后台任务由实例自己的 `Close` 停止，不能关闭借用的依赖。清理使用独立的逐实例五秒 context；这是协作期限，不保证强制截止。
+启动器按依赖顺序构造与 `Prepare`，仅调用根的 `Run(ctx)`，返回后按逆序 `Close`，共享依赖只关闭一次。Unix 平台首次 SIGINT/SIGTERM 取消运行 context，其他平台仅监听 `os.Interrupt`。首次信号到达后，启动器释放自己的信号订阅；后续信号遵循操作系统及进程既有的信号处置。在通常的默认处置下，第二次信号可强制终止；继承的忽略状态或其他订阅者可能改变该行为，启动器不会重置它们。`Run` 必须响应取消、等待自己的业务 goroutine 退出并停止使用依赖后返回；不能依赖稍后的 `Close` 才让 `Run` 退出。`Prepare` 启动的后台任务由实例自己的 `Close` 停止，不能关闭借用的依赖。清理使用独立的逐实例五秒 context；这是协作期限，不保证强制截止。
 
 `Main` 成功或正常信号退出为 0，用法错误为 2，加载、构建、准备、执行或清理失败为 1。业务错误或清理错误与取消同时发生仍为失败。库入口不打印、不注册信号、不退出进程：
 
@@ -129,7 +129,7 @@ err := app.RunFile(ctx, "config.yaml", app.Options{RootID: "main"})
 // 已有配置图时：app.Run(ctx, graph, app.Options{})
 ```
 
-`Run` / `RunFile` 拒绝 nil context；向调用方保留取消及聚合错误的 `errors.Is/As` 链。生命周期错误可通过 `*build.Error` 的 `StagePrepare` / `StageClose`、实例 ID 和 kind 诊断。
+`Run` / `RunFile` 拒绝 nil context；向调用方保留取消及聚合错误的 `errors.Is/As` 链。根执行错误会标明选中的实例 ID 和 kind。生命周期错误可通过 `*build.Error` 的 `StagePrepare` / `StageClose`、实例 ID 和 kind 诊断。
 
 插件仍须编译时 import 注册。启动器不会自动调用依赖的 `Run`、推断业务贡献接口或执行 `Collect/WireSetter`，也不提供热更新。服务并发、CLI 分发和后置装配由入口插件或自定义宿主负责；需要自定义命令行时使用 `RunFile`，`Main` 不透传业务参数。示例见 `examples/main`。
 

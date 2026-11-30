@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/lengzhao/pluginkit"
 	"github.com/lengzhao/pluginkit/build"
+	"github.com/lengzhao/pluginkit/config"
 )
 
 var fixtureID atomic.Int64
@@ -338,5 +341,27 @@ func TestOnlyCancellationTypedNil(t *testing.T) {
 	var err *build.Error
 	if onlyCancellation(err) {
 		t.Fatal("typed nil accepted as cancellation")
+	}
+}
+
+func TestRunErrorIdentity(t *testing.T) {
+	for _, typed := range []bool{false, true} {
+		t.Run(fmt.Sprint(typed), func(t *testing.T) {
+			f := newFixture()
+			cause := &os.PathError{Op: "execute", Path: "artifact", Err: errBusiness}
+			f.run = func(*testNode, context.Context) error { return cause }
+			var def any = f.def("root")
+			if typed {
+				def = config.PluginUse{Use: f.kind}
+			}
+			err := Run(context.Background(), map[string]any{"selected-root": def}, Options{RootID: "selected-root"})
+			if err == nil || !strings.Contains(err.Error(), `id="selected-root"`) || !strings.Contains(err.Error(), fmt.Sprintf("use=%q", f.kind)) {
+				t.Fatalf("missing root identity: %v", err)
+			}
+			var original *os.PathError
+			if !errors.Is(err, errBusiness) || !errors.As(err, &original) || original != cause {
+				t.Fatalf("lost original error: %v", err)
+			}
+		})
 	}
 }

@@ -59,8 +59,9 @@ func notifySignals(parent context.Context, signals ...os.Signal) (context.Contex
 		defer close(done)
 		select {
 		case <-ch:
-			// Stop before cancellation becomes observable, so a subsequent signal can
-			// terminate even an uncooperative Prepare or Run.
+			// Release our subscription before cancellation becomes observable. Under
+			// default handling, a subsequent signal can terminate an uncooperative
+			// Prepare or Run; other subscribers or inherited dispositions still apply.
 			signal.Stop(ch)
 			received.Store(true)
 			cancel()
