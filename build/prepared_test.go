@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"sync/atomic"
 	"testing"
 
@@ -157,5 +158,98 @@ func TestManagedPreparedConfigCycleFallback(t *testing.T) {
 	report, err := r.Update(context.Background(), graph)
 	if err != nil || report.Committed {
 		t.Fatalf("cyclic config snapshot changed: %+v %v", report, err)
+	}
+}
+
+type namedPreparedPointer *int
+type dynamicPreparedConfig struct{ Value any }
+
+func (c *dynamicPreparedConfig) UnmarshalJSON(raw []byte) error {
+	var input struct {
+		Named bool `json:"named"`
+	}
+	if err := json.Unmarshal(raw, &input); err != nil {
+		return err
+	}
+	value := 7
+	if input.Named {
+		c.Value = namedPreparedPointer(&value)
+	} else {
+		c.Value = &value
+	}
+	return nil
+}
+
+type dynamicPreparedNode struct{ value any }
+
+func TestManagedSnapshotPreservesNamedPointerType(t *testing.T) {
+	kind := fmt.Sprintf("test/prepared/named/%d", preparedIDs.Add(1))
+	pluginkit.Register(kind, func(c dynamicPreparedConfig) (*dynamicPreparedNode, error) {
+		return &dynamicPreparedNode{value: c.Value}, nil
+	})
+	graph := map[string]any{"main": map[string]any{"use": kind, "config": map[string]any{"named": true}}}
+	r, err := build.Open[*dynamicPreparedNode](context.Background(), graph, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	graph["main"].(map[string]any)["config"] = map[string]any{"named": false}
+	report, err := r.Update(context.Background(), graph)
+	if err != nil || !report.Committed {
+		t.Fatalf("dynamic config type change hidden: %+v %v", report, err)
+	}
+	if err := r.Use(context.Background(), func(n *dynamicPreparedNode) error {
+		if _, ok := n.value.(*int); !ok {
+			t.Fatalf("stale config type %T", n.value)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+var stableNaN = math.NaN()
+var stableComplexNaN = complex(math.NaN(), 1)
+var stableHiddenNaN = struct{ hidden [1]float64 }{hidden: [1]float64{math.NaN()}}
+var stableNaNSlice = []float64{math.NaN()}
+var stableNaNMap = map[string]float64{"value": math.NaN()}
+
+type nanPreparedConfig struct {
+	Kind  string `json:"kind"`
+	Value any    `json:"-"`
+}
+
+func (c *nanPreparedConfig) SetDefaults() {
+	switch c.Kind {
+	case "float":
+		c.Value = &stableNaN
+	case "complex":
+		c.Value = &stableComplexNaN
+	case "hidden":
+		c.Value = &stableHiddenNaN
+	case "slice":
+		c.Value = stableNaNSlice
+	case "map":
+		c.Value = stableNaNMap
+	}
+}
+func TestManagedSnapshotPreservesNaNIdentityComparison(t *testing.T) {
+	kind := fmt.Sprintf("test/prepared/nan/%d", preparedIDs.Add(1))
+	pluginkit.Register(kind, func(c nanPreparedConfig) (*dynamicPreparedNode, error) {
+		return &dynamicPreparedNode{value: c.Value}, nil
+	})
+	for _, name := range []string{"float", "complex", "hidden", "slice", "map"} {
+		t.Run(name, func(t *testing.T) {
+			graph := map[string]any{"main": map[string]any{"use": kind, "config": map[string]any{"kind": name}}}
+			r, err := build.Open[*dynamicPreparedNode](context.Background(), graph, "main")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			report, err := r.Update(context.Background(), graph)
+			if err != nil || report.Committed {
+				t.Fatalf("unchanged NaN reference rebuilt: %+v %v", report, err)
+			}
+		})
 	}
 }

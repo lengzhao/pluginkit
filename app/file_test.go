@@ -163,6 +163,8 @@ func TestRunFileSafeLocatedDiagnostics(t *testing.T) {
 		{"nonstring", fmt.Sprintf("main:\n  use: %s\n  config:\n    42: SAMPLE_VALUE\n", f.kind), "key must be a string", "line=4 column=5"},
 		{"extra", fmt.Sprintf("main: {use: %s}\n---\n{}\n", f.kind), "multiple documents", "line=3 column=1"},
 		{"shape", "[]", "expected an object document", "line=1 column=1"},
+		{"json located shape", "\n\n  []", "expected an object document", "line=3 column=3"},
+		{"yaml located shape", "---\n\n - value\n", "expected an object document", "line=3 column=2"},
 		{"syntax", "main: [SAMPLE_VALUE", "invalid YAML syntax", ""},
 		{"value", fmt.Sprintf("main: {use: %s, config: {name: !!int SAMPLE_VALUE}}", f.kind), "invalid YAML value", ""},
 		{"json duplicate", fmt.Sprintf(`{"main":{"use":%q,"config":{"SAMPLE_KEY":1,"SAMPLE_KEY":2}}}`, f.kind), "duplicate key", "line=1 column="},

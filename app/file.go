@@ -48,7 +48,11 @@ func loadGraph(path string) (map[string]any, error) {
 		return nil, parseFailure(path, raw, err, category, nil)
 	}
 	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
-		return nil, parseFailure(path, raw, errors.New("configuration must be an object"), "expected an object document", &doc)
+		at := &doc
+		if len(doc.Content) > 0 {
+			at = doc.Content[0]
+		}
+		return nil, parseFailure(path, raw, errors.New("configuration must be an object"), "expected an object document", at)
 	}
 	if err := validateYAML(doc.Content[0], make(map[*yaml.Node]bool)); err != nil {
 		return nil, parseFailure(path, raw, err, "invalid YAML configuration", nil)
@@ -122,7 +126,7 @@ func decodeJSONGraph(raw []byte) (map[string]any, error) {
 	}
 	graph, ok := value.(map[string]any)
 	if !ok {
-		return nil, &parseDiagnostic{category: "expected an object document", line: 1, column: 1}
+		return nil, &parseDiagnostic{category: "expected an object document", line: 1, column: 1, offset: int64(len(raw) - len(bytes.TrimLeft(raw, " \r\n\t")))}
 	}
 	return graph, nil
 }

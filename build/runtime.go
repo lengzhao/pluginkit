@@ -294,6 +294,14 @@ func (r *Runtime[T]) Close() error {
 // dependency-first order lets invalidation propagate without a separate reverse
 // graph: any rebuilt dependency causes its consumer to rebuild.
 func stageManagedGraph[T any](ctx context.Context, p *plan, configs map[string]any, old *managedGraph[T]) (*managedGraph[T], UpdateReport, []*managedRecord, error) {
+	// Prepared constructor arguments are staging-only data, including nodes whose
+	// existing instances are reused. Never retain constructor-owned work buffers.
+	defer func() {
+		for _, n := range p.steps {
+			n.preparedConfig = reflect.Value{}
+		}
+	}()
+
 	next := &managedGraph[T]{plan: p, records: map[string]*managedRecord{}, configs: configs}
 	oldNodes := map[string]*node{}
 	if old != nil {
