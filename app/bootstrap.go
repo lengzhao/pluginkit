@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"github.com/lengzhao/pluginkit/app/configio"
 	"github.com/lengzhao/pluginkit/app/launch"
 	"github.com/lengzhao/pluginkit/app/presets/standard"
@@ -42,6 +43,12 @@ func parseBootstrapPrefix(args []string) (path string, rest []string, help bool,
 	return path, nil, false, nil
 }
 func executeStartup(ctx context.Context, path string, call launch.Invocation) error {
+	return executeBootstrap(ctx, path, standard.Graph, call)
+}
+
+// executeBootstrap owns only graph selection and execution, not host policy.
+// The fallback is lazy: canceled calls and explicit files never evaluate it.
+func executeBootstrap(ctx context.Context, path string, fallback func() map[string]any, call launch.Invocation) error {
 	if ctx.Err() != nil {
 		return launch.Execute(ctx, nil, call)
 	}
@@ -56,10 +63,14 @@ func executeStartup(ctx context.Context, path string, call launch.Invocation) er
 			return err
 		}
 	} else {
-		graph = standard.Graph()
+		graph = fallback()
+	}
+	if graph == nil {
+		return errors.New("pluginkit app: missing bootstrap graph")
 	}
 	return launch.Execute(ctx, graph, call)
 }
+
 func launchExitCode(err error, received func() bool) int {
 	if err == nil {
 		return 0

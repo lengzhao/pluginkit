@@ -2,11 +2,9 @@ package app
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 
-	"github.com/lengzhao/pluginkit/app/configio"
 	"github.com/lengzhao/pluginkit/app/launch"
 	"github.com/lengzhao/pluginkit/app/presets/standard"
 )
@@ -67,21 +65,5 @@ func runHost(call launch.Invocation, profiles ...HostProfile) int {
 }
 
 func executeProfile(ctx context.Context, path string, graph map[string]any, call launch.Invocation) error {
-	if err := ctx.Err(); err != nil {
-		return launch.Execute(ctx, nil, call)
-	}
-	if path != "" {
-		doc, err := configio.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		graph, err = configio.Decode(doc)
-		if err != nil {
-			return err
-		}
-	}
-	if graph == nil {
-		return errors.New("pluginkit app: missing bootstrap graph")
-	}
-	return launch.Execute(ctx, graph, call)
+	return executeBootstrap(ctx, path, func() map[string]any { return graph }, call)
 }
