@@ -204,3 +204,86 @@ func TestFinishStartup(t *testing.T) {
 		})
 	}
 }
+
+func TestBootstrapExecutorsPreserveEarlyCancellationAndFileScope(t *testing.T) {
+	standard.Register()
+	fallbackKind := registerStartupTest(t, func() (launch.Launcher, error) { t.Fatal("file execution constructed fallback graph"); return nil, nil })
+	fallback := map[string]any{"bootstrap": map[string]any{"use": fallbackKind}}
+	executors := map[string]func(context.Context, string, launch.Invocation) error{
+		"default": executeStartup,
+		"profile": func(ctx context.Context, path string, call launch.Invocation) error {
+			return executeProfile(ctx, path, fallback, call)
+		},
+	}
+	for name, execute := range executors {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			err := execute(ctx, "file-must-not-be-read", launch.Invocation{})
+			var op *build.OperationError
+			if !errors.As(err, &op) || !op.CancellationOnly() || !errors.Is(err, context.Canceled) {
+				t.Fatal("IO or fallback took precedence over cancellation", err)
+			}
+			var events []string
+			business, cleanup := errors.New("business"), errors.New("cleanup")
+			kind := registerStartupTest(t, func() (*profileLauncher, error) {
+				events = append(events, "new")
+				return &profileLauncher{events: &events, execute: func(context.Context, launch.Invocation) error { return business }, closeErr: cleanup}, nil
+			})
+			path := writeConfig(t, fmt.Sprintf("bootstrap: {use: %s}\n", kind))
+			err = execute(context.Background(), path, launch.Invocation{})
+			if !errors.Is(err, business) || !errors.Is(err, cleanup) || !reflect.DeepEqual(events, []string{"new", "prepare", "execute", "close"}) {
+				t.Fatalf("file/scope changed: %v %v", err, events)
+			}
+		})
+	}
+	if err := executeProfile(context.Background(), "", nil, launch.Invocation{}); err == nil || err.Error() != "pluginkit app: missing bootstrap graph" {
+		t.Fatal("nil fallback diagnostic changed", err)
+	}
+}
+
+func TestBootstrapFallbackEvaluatedOnlyWhenSelected(t *testing.T) {
+	for _, mode := range []string{"canceled", "deadline", "file", "missing file", "invalid file", "fallback"} {
+		t.Run(mode, func(t *testing.T) {
+			calls, runs := 0, 0
+			kind := registerStartupTest(t, func() (*launchFixture, error) {
+				return &launchFixture{use: func(context.Context) error { runs++; return nil }}, nil
+			})
+			fallback := func() map[string]any { calls++; return map[string]any{"bootstrap": map[string]any{"use": kind}} }
+			ctx := context.Background()
+			path := ""
+			switch mode {
+			case "canceled":
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithCancel(ctx)
+				cancel()
+			case "deadline":
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithDeadline(ctx, time.Now().Add(-time.Second))
+				defer cancel()
+			case "file":
+				path = writeConfig(t, fmt.Sprintf("bootstrap: {use: %s}\n", kind))
+			case "missing file":
+				path = "missing-fallback-evaluation-fixture.yaml"
+			case "invalid file":
+				path = writeConfig(t, "bootstrap: [")
+			}
+			err := executeBootstrap(ctx, path, fallback, launch.Invocation{})
+			wantCalls, wantRuns := 0, 0
+			if mode == "fallback" {
+				wantCalls = 1
+			}
+			if mode == "file" || mode == "fallback" {
+				wantRuns = 1
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil {
+				t.Fatal("expected canceled or file error")
+			}
+			if calls != wantCalls || runs != wantRuns {
+				t.Fatalf("mode=%s fallback calls=%d want=%d runs=%d want=%d", mode, calls, wantCalls, runs, wantRuns)
+			}
+		})
+	}
+}
